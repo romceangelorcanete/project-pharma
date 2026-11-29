@@ -239,17 +239,18 @@ const sampleActivity = [
   },
 ];
 
-function formatRecentActivityTime(createdAt, movementDate) {
+function formatRecentActivityTime(createdAt, movementDate, now = new Date()) {
   if (!createdAt) return new Date(`${movementDate}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const timestamp = new Date(createdAt);
   if (Number.isNaN(timestamp.getTime())) return new Date(`${movementDate}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  const time = timestamp.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
-  const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  const isToday = timestamp.toDateString() === today.toDateString();
-  const isYesterday = timestamp.toDateString() === yesterday.toDateString();
-  const date = isToday ? "Today" : isYesterday ? "Yesterday" : timestamp.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return `${date}, ${time}`;
+  const elapsedMinutes = Math.max(0, Math.floor((now.getTime() - timestamp.getTime()) / 60000));
+  if (elapsedMinutes < 1) return "Just now";
+  if (elapsedMinutes < 60) return `${elapsedMinutes} ${elapsedMinutes === 1 ? "minute" : "minutes"} ago`;
+  const elapsedHours = Math.floor(elapsedMinutes / 60);
+  if (elapsedHours < 24) return `${elapsedHours} ${elapsedHours === 1 ? "hour" : "hours"} ago`;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (timestamp.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return timestamp.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
 export default function AdminDashboard({
@@ -805,7 +806,7 @@ export default function AdminDashboard({
                     const item = {
                       action: movement.type === "in" ? "Stock In" : "Stock Out",
                       detail: `${movement.section === "regular" ? "Regular Stock" : movement.section === "donation" ? "Donation" : "MHMAP"} · ${movement.itemName} · ${Number(movement.quantity) || 0} units · ${movement.party || "No supplier / office"}`,
-                      time: formatRecentActivityTime(movement.createdAt, movement.date),
+                      time: formatRecentActivityTime(movement.createdAt, movement.date, clockNow),
                       mark: movement.type === "in" ? "+" : "−",
                     };
                     return (

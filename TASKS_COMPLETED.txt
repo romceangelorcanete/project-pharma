@@ -393,6 +393,7 @@ Stock movements and dashboard activity - November 29, 2026
 - Made the Overview Expiring Soon count dynamic across Regular, Donation, and MHMAP for in-stock expiry lots within the next 90 days; added a clickable list sorted by expiry date.
 - Made Overview Low Stock Items dynamic across Regular, Donation, and MHMAP using the Inventory Report threshold of 1–99 ending units; added a clickable list sorted from lowest balance to highest.
 - Fixed the Overview stock movement chart's empty state so its axis displays 0 throughout when there are no movements.
+- Changed Overview Recent Activity timestamps to relative time labels such as “Just now”, “12m ago”, and “2h ago”; labels update with the dashboard clock.
 - Updated Inventory Report stock-status thresholds: 0 or below is Out of Stock, 1–99 is Critical Stock, and 100 or more is In Stock.
 - Added a Stock Movements shortcut from Overview's Recent activity and a Print graph action.
 - Kept sample movement and inventory data in browser local storage; this sample mode is not connected to the database.
