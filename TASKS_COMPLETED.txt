@@ -394,6 +394,16 @@ Stock movements and dashboard activity - November 29, 2026
 - Made Overview Low Stock Items dynamic across Regular, Donation, and MHMAP using the Inventory Report threshold of 1–99 ending units; added a clickable list sorted from lowest balance to highest.
 - Fixed the Overview stock movement chart's empty state so its axis displays 0 throughout when there are no movements.
 - Changed Overview Recent Activity timestamps to relative time labels such as “Just now”, “12m ago”, and “2h ago”; labels update with the dashboard clock.
+- Removed navigation from the JVGH Pharmacy sidebar brand so clicking the logo/name does not redirect or reload the page.
+- Made Overview Total Medicines count inventory rows across Regular, Donation, and MHMAP instead of showing a fixed sample number.
+- Added distinct, soft color tints to the four Overview metric cards to match their green, amber, blue, and violet indicators.
+- Updated Overview metric cards to solid dark colors without gradients, enlarged their icon badges slightly, and adjusted text contrast.
+- Removed the metric icon badge boxes and enlarged the icons themselves slightly.
+- Corrected icon style priority so the badge backgrounds are removed on every metric card, and enlarged the icons further.
+- Set the Overview metric icons to 30px.
+- Reorganized the sidebar into expandable Reports and Settings groups; moved report pages under Reports and user/dropdown administration under Settings.
+- Renamed the Settings submenu entry for user administration to Team Access, linked to the existing User Management page.
+- Added M/I/R/R and U/D submenu initials so Reports and Settings entries remain visible and identifiable in the collapsed sidebar.
 - Updated Inventory Report stock-status thresholds: 0 or below is Out of Stock, 1–99 is Critical Stock, and 100 or more is In Stock.
 - Added a Stock Movements shortcut from Overview's Recent activity and a Print graph action.
 - Kept sample movement and inventory data in browser local storage; this sample mode is not connected to the database.

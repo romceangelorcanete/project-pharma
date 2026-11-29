@@ -107,19 +107,20 @@ export default function App() {
   }
 
   function handleUserUpdated(updatedUser) {
-    if (!updatedUser) return
+    if (!updatedUser) return;
     setAuth((current) => {
-      if (!current.user || String(current.user.id) !== String(updatedUser.id)) return current
+      if (!current.user || String(current.user.id) !== String(updatedUser.id))
+        return current;
       return {
         ...current,
         user: {
           ...current.user,
           fullName: updatedUser.fullName,
-          positionTitle: updatedUser.positionTitle || '',
+          positionTitle: updatedUser.positionTitle || "",
           username: updatedUser.username,
         },
-      }
-    })
+      };
+    });
   }
 
   if (auth.status === "loading") {
