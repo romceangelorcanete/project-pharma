@@ -9,6 +9,7 @@ import MonthlyConsumption from "./MonthlyConsumption.jsx";
 import InventoryReport from "./InventoryReport.jsx";
 import RPCIReport from "./RPCIReport.jsx";
 import StockMovements from "./StockMovements.jsx";
+import { requestJson } from "../services/api.js";
 import useInventoryRows from "../hooks/useInventoryRows.js";
 import {
   buildStockCardMovements,
@@ -353,6 +354,7 @@ export default function AdminDashboard({
   const [overviewMovements, setOverviewMovements] = useState(
     readSampleStockMovements,
   );
+  const [teamUsers, setTeamUsers] = useState(null);
   const [showExpiringSoon, setShowExpiringSoon] = useState(false);
   const [showLowStock, setShowLowStock] = useState(false);
   const [clockNow, setClockNow] = useState(() => new Date());
@@ -416,6 +418,17 @@ export default function AdminDashboard({
     );
   }, [cardMovements, stockMonth]);
   useEffect(() => {
+    let active = true;
+    requestJson("/api/users/index.php")
+      .then((result) => {
+        if (active) setTeamUsers(result.users || []);
+      })
+      .catch(() => {
+        if (active) setTeamUsers([]);
+      });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
     const refresh = () => setOverviewMovements(readSampleStockMovements());
     window.addEventListener(sampleStockMovementsEvent, refresh);
     window.addEventListener("storage", refresh);
@@ -427,6 +440,9 @@ export default function AdminDashboard({
   const currentMonthMovements = overviewMovements.filter((movement) =>
     movement.date?.startsWith(`${stockMonth}-`),
   );
+  const activeTeamUsers = (teamUsers || []).filter((teamUser) => teamUser.isActive);
+  const adminCount = activeTeamUsers.filter((teamUser) => teamUser.role === "admin").length;
+  const pharmacistCount = activeTeamUsers.filter((teamUser) => teamUser.role === "pharmacist").length;
   const latestMovements = [...currentMonthMovements]
     .sort(
       (a, b) =>
@@ -1185,26 +1201,26 @@ export default function AdminDashboard({
               <section className="dashboard-card team-card" id="team">
                 <div className="card-heading">
                   <div>
-                    <h2>Team access</h2>
-                    <p>Sample workspace summary</p>
+                    <h2>Team Access</h2>
+                    <p>Manage staff accounts and their assigned access.</p>
                   </div>
                   <span className="team-icon">♙</span>
                 </div>
                 <div className="team-total">
-                  <strong>06</strong>
+                  <strong>{teamUsers === null ? "—" : activeTeamUsers.length.toString().padStart(2, "0")}</strong>
                   <span>active staff accounts</span>
                 </div>
                 <div className="team-roles">
                   <span>
-                    Admin <b>1</b>
+                    Admin <b>{teamUsers === null ? "—" : adminCount}</b>
                   </span>
                   <span>
-                    Pharmacist <b>5</b>
+                    Pharmacist <b>{teamUsers === null ? "—" : pharmacistCount}</b>
                   </span>
                 </div>
-                <a className="team-link" href="#team">
-                  Manage users <span>→</span>
-                </a>
+                <button className="team-link" type="button" onClick={() => navigateToSection("user-management")}>
+                  Manage Team Access <span>→</span>
+                </button>
               </section>
             </div>
             <footer className="dashboard-footer">

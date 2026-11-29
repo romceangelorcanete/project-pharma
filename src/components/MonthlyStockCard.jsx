@@ -17,6 +17,7 @@ export default function MonthlyStockCard({
     { length: new Date(year, month, 0).getDate() },
     (_, index) => index + 1,
   );
+  const columnCount = (regular ? 7 : 2) + 5 + days.length + 2 + periodLabels.length;
   return (
     <div
       className="ledger-scroll"
@@ -126,6 +127,11 @@ export default function MonthlyStockCard({
           </tr>
         </thead>
         <tbody>
+          {rows.length === 0 && (
+            <tr>
+              <td className="ledger-no-record" colSpan={columnCount}>No Record</td>
+            </tr>
+          )}
           {rows.map((item) => (
             <tr key={item.no}>
               <td className="ledger-num sticky-num">{item.no}</td>

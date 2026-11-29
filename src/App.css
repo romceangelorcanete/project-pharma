@@ -490,6 +490,7 @@
 .ledger-table thead tr:nth-child(2) th { top: 54px; height: 35px; padding: 5px; background: #a9cbe5; }
 .ledger-table thead .ledger-month { height: 54px; background: #fff; color: #b83333; font-size: 16px; letter-spacing: .04em; }
 .ledger-table tbody tr:nth-child(even) td { background-color: #fbfcfb; }
+.ledger-table .ledger-no-record { height: 70px; color: #829087; font-size: 12px; font-weight: 650; text-align: center; }
 .ledger-table th.ledger-num, .ledger-table td.ledger-num { width: 48px; min-width: 48px; }
 .ledger-table th.ledger-item, .ledger-table td.ledger-item { width: 255px; min-width: 255px; text-align: left; white-space: normal; line-height: 1.35; }
 .ledger-table td.ledger-item { color: #355b43; font-weight: 650; }
@@ -611,7 +612,7 @@
   .low-stock-row strong { grid-column: 1 / -1; }
   .low-stock-balance { text-align: left; }
 }
-.team-icon { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 8px; background: #edf6ef; color: #397553; }.team-total { display: flex; align-items: baseline; gap: 8px; margin-top: 19px; }.team-total strong { color: #283e33; font-size: 26px; }.team-total span { color: #89958d; font-size: 10px; }.team-roles { display: flex; gap: 8px; margin-top: 12px; }.team-roles span { flex: 1; display: flex; justify-content: space-between; padding: 8px 9px; border-radius: 6px; background: #f7f9f7; color: #78857c; font-size: 9px; }.team-roles b { color: #40584a; }.team-link { display: inline-block; margin-top: 14px; }
+.team-icon { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 8px; background: #edf6ef; color: #397553; }.team-total { display: flex; align-items: baseline; gap: 8px; margin-top: 19px; }.team-total strong { color: #283e33; font-size: 26px; }.team-total span { color: #89958d; font-size: 10px; }.team-roles { display: flex; gap: 8px; margin-top: 12px; }.team-roles span { flex: 1; display: flex; justify-content: space-between; padding: 8px 9px; border-radius: 6px; background: #f7f9f7; color: #78857c; font-size: 9px; }.team-roles b { color: #40584a; }.team-link { display: inline-block; margin-top: 14px; padding: 0; border: 0; background: transparent; color: #397a57; font: inherit; font-size: 10px; font-weight: 700; cursor: pointer; }
 .dashboard-footer { padding: 17px 2px 0; color: #9aa49e; font-size: 9px; }
 .section-page-content { margin-top: 22px; }
 

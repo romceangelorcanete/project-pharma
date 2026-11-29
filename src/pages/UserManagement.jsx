@@ -206,8 +206,8 @@ export default function UserManagement({ csrfToken, onUserUpdated }) {
     <div className="section-page-content user-management-page">
       <div className="user-page-heading">
         <div>
-          <span className="ledger-kicker">WORKSPACE / USER MANAGEMENT</span>
-          <h2>User Management</h2>
+          <span className="ledger-kicker">WORKSPACE / TEAM ACCESS</span>
+          <h2>Team Access</h2>
           <p>Manage staff accounts and their assigned access.</p>
         </div>
         <button
