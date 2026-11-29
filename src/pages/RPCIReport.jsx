@@ -4,6 +4,7 @@ import { sampleRegularRows } from './RegularInventory.jsx'
 import { sampleDonationRows } from './DonationInventory.jsx'
 import { sampleMhmapRows } from './MhmapInventory.jsx'
 import useInventoryRows from '../hooks/useInventoryRows.js'
+import formatDateMDY from '../utils/formatDateMDY.js'
 import './RPCIReport.css'
 
 function amount(value) {
@@ -12,7 +13,7 @@ function amount(value) {
 }
 
 function deliveryDates(item) {
-  return (item.deliveries || []).map((delivery) => delivery.date).filter(Boolean).join('\n')
+  return (item.deliveries || []).map((delivery) => formatDateMDY(delivery.date)).filter(Boolean).join('\n')
 }
 
 function deliveryQuantities(item) {
@@ -57,9 +58,20 @@ export default function RPCIReport({ reportType, stockMonth, onStockMonthChange,
   const monthLabel = new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
   const stockLabel = isDonation ? 'Donation' : 'Regular'
 
+  function printReport() {
+    const previousTitle = document.title
+    document.title = `RCPI_${stockLabel}_${monthLabel.replaceAll(' ', '_')}`
+    const restoreTitle = () => {
+      document.title = previousTitle
+      window.removeEventListener('afterprint', restoreTitle)
+    }
+    window.addEventListener('afterprint', restoreTitle)
+    window.print()
+  }
+
   return <div className="section-page-content rpci-page">
     <section className="dashboard-card rpci-card" aria-label={`${stockLabel} physical count report`}>
-      <div className="rpci-toolbar"><div><span className="ledger-kicker">E-STOCK / {isDonation ? 'RPCI DONATION' : 'RPCI REGULAR'}</span><p>Print preview · Sample data</p></div><div className="rpci-toolbar-actions"><label><span>Date / year</span><MonthYearPicker value={stockMonth} onChange={onStockMonthChange} /></label><button className="rpci-print-button" type="button" onClick={() => window.print()}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7V3h10v4M5 14H3V8h14v6h-2M5 11h10v6H5z" /></svg>Print</button></div></div>
+      <div className="rpci-toolbar"><div><span className="ledger-kicker">E-STOCK / {isDonation ? 'RPCI DONATION' : 'RPCI REGULAR'}</span><p>Print preview · Sample data</p></div><div className="rpci-toolbar-actions"><label><span>Date / year</span><MonthYearPicker value={stockMonth} onChange={onStockMonthChange} /></label><button className="rpci-print-button" type="button" onClick={printReport}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7V3h10v4M5 14H3V8h14v6h-2M5 11h10v6H5z" /></svg>Print</button></div></div>
       <article className="rpci-sheet">
         <div className="rpci-appendix">Appendix 66</div>
         <h1>REPORT ON THE PHYSICAL COUNT OF INVENTORIES</h1>

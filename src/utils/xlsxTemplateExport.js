@@ -1,3 +1,5 @@
+import formatDateMDY from './formatDateMDY.js'
+
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const encoder = new TextEncoder()
 let templateEntriesPromise
@@ -119,7 +121,7 @@ function xmlEscape(value) {
 }
 
 function deliveryDates(deliveries = []) {
-  return deliveries.map((delivery) => delivery.date || '').filter(Boolean).join('\n')
+  return deliveries.map((delivery) => formatDateMDY(delivery.date)).filter(Boolean).join('\n')
 }
 
 function deliveryQuantities(deliveries = [], separator = ' ') {

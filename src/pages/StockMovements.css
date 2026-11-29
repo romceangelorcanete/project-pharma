@@ -1,0 +1,34 @@
+.stock-movements-card { padding: 0; overflow: hidden; }
+.stock-movements-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 20px 22px; border-bottom: 1px solid #e8eeea; }
+.stock-movements-heading h2 { margin: 5px 0 0; color: #253b2d; font-size: 20px; }
+.stock-movements-heading p, .stock-movements-history-heading p { margin: 5px 0 0; color: #849188; font-size: 11px; }
+.stock-movements-period { display: grid; gap: 5px; min-width: 170px; color: #78877e; font-size: 9px; font-weight: 700; text-transform: uppercase; }
+.stock-movement-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 18px 22px; border-bottom: 1px solid #e8eeea; background: #fbfdfb; }
+.stock-movement-form > label { display: grid; align-content: start; gap: 5px; min-width: 0; color: #4e6255; font-size: 10px; font-weight: 700; }
+.stock-movement-form input, .stock-movement-form select, .stock-movements-history-heading input { width: 100%; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid #dce5df; border-radius: 7px; background: #fff; color: #344a3b; font: inherit; font-size: 11px; }
+.stock-movement-form select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3 3.5-3' fill='none' stroke='%236d8375' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; }
+.stock-movement-actions { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.stock-movement-actions p { margin: 0; color: #a53d34; font-size: 11px; }
+.stock-movements-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 16px 22px 12px; }
+.stock-movements-history-heading h3 { margin: 0; color: #304639; font-size: 13px; }
+.stock-movements-history-heading input { width: min(280px, 40vw); height: 34px; }
+.stock-movements-table-scroll { overflow-x: auto; padding: 0 22px; }
+.stock-movements-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.stock-movements-table th, .stock-movements-table td { padding: 10px 9px; border: 1px solid #dce5df; text-align: left; vertical-align: top; }
+.stock-movements-table th { background: #dceaf3; color: #24435c; font-size: 9px; font-weight: 750; text-transform: uppercase; }
+.stock-movements-table td { color: #405449; }
+.stock-movement-badge { display: inline-flex; padding: 4px 7px; border-radius: 999px; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.stock-movement-badge-in { background: #e7f4eb; color: #21603d; }
+.stock-movement-badge-out { background: #fff0ed; color: #a13f32; }
+.stock-movements-empty { padding: 28px !important; color: #86938a !important; text-align: center !important; }
+.stock-movements-footer { padding: 12px 22px 16px; color: #87938b; font-size: 9px; }
+@media (max-width: 760px) {
+  .stock-movements-heading { flex-direction: column; padding: 16px; }
+  .stock-movements-period { width: 100%; }
+  .stock-movement-form { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px 16px; }
+  .stock-movement-form > label:nth-child(3), .stock-movement-actions { grid-column: 1 / -1; }
+  .stock-movements-history-heading { align-items: flex-start; flex-direction: column; padding-inline: 16px; }
+  .stock-movements-history-heading input { width: 100%; }
+  .stock-movements-table-scroll { padding-inline: 16px; }
+  .stock-movements-footer { padding-inline: 16px; }
+}

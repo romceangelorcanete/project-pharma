@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import MonthYearPicker from '../components/MonthYearPicker.jsx'
 import MonthlyStockCard from '../components/MonthlyStockCard.jsx'
+import MDYDateInput from '../components/MDYDateInput.jsx'
 import ExportEstockButton from '../components/ExportEstockButton.jsx'
-import useInventoryRows, { deleteInventoryItem, persistInventoryRows } from '../hooks/useInventoryRows.js'
+import useInventoryRows, { deleteInventoryItem, isCarryForwardPeriod, persistInventoryRows } from '../hooks/useInventoryRows.js'
 import { calculateInventoryTotals } from '../utils/inventoryCalculations.js'
 import { reconcileStockCardEntries } from '../utils/stockCardEntries.js'
 import { getRegularDropdownOptions } from './regularDropdownOptions.js'
@@ -16,9 +16,9 @@ export const sampleRegularRows = [
 
 const weeklyRanges = ['1-7', '8-14', '15-21', '22-28', '29-31']
 const otherCategoryOptions = ['MOBCHA', 'YAKAP', 'OR', 'HIGH ALERT', 'NONE']
-const todayDateInput = () => { const today = new Date(); return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}` }
-const blankDelivery = () => ({ date: todayDateInput(), qty: '', vendor: '' })
-const blankItemForm = () => ({ name: '', unit: '', price: '', dpri: '', category: '', other: '', expiryDates: [''], lotNumbers: [''], beginning: '', deliveries: [blankDelivery()], daily: {}, stockCardEntries: [], ending: '', monthly: '', weekly: ['', '', '', '', ''] })
+const deliveryDateForPeriod = (period) => { const [year, month] = period.split('-').map(Number); const day = Math.min(new Date().getDate(), new Date(year, month, 0).getDate()); return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` }
+const blankDelivery = (period) => ({ date: deliveryDateForPeriod(period), qty: '', vendor: '' })
+const blankItemForm = (period) => ({ name: '', unit: '', price: '', dpri: '', category: '', other: '', expiryDates: [''], lotNumbers: [''], beginning: '', deliveries: [blankDelivery(period)], daily: {}, stockCardEntries: [], ending: '', monthly: '', weekly: ['', '', '', '', ''] })
 
 function toDateInput(value = '') {
   const match = value.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
@@ -65,7 +65,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
   const [sort, setSort] = useState('default')
   const [addItemOpen, setAddItemOpen] = useState(() => Boolean(savedFormDraft?.open))
   const [editingItemNo, setEditingItemNo] = useState(() => savedFormDraft?.editingNo ?? null)
-  const [itemForm, setItemForm] = useState(() => savedFormDraft?.itemForm || blankItemForm())
+  const [itemForm, setItemForm] = useState(() => savedFormDraft?.itemForm || blankItemForm(stockMonth))
   const [dropdownOptions] = useState(getRegularDropdownOptions)
   const calculatedTotals = calculateInventoryTotals(itemForm, weeklyRanges, daysInMonth)
   useEffect(() => {
@@ -78,7 +78,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
     if (!registerStockCardReturnUpdater) return undefined
     const updateDraft = (updated) => {
       const beginning = Number(updated.beginning) || 0
-      const formDeliveries = updated.deliveries.map((delivery) => ({ date: toDateInput(delivery.date), qty: Number(delivery.qty) || 0, vendor: delivery.vendor || '' }))
+      const formDeliveries = updated.deliveries.map((delivery) => ({ date: toDateInput(delivery.date), qty: Number(delivery.qty) || 0, vendor: delivery.vendor || '', createdAt: delivery.createdAt || new Date().toISOString() }))
       const deliveries = formDeliveries.map((delivery) => ({ ...delivery, date: toStockCardDate(delivery.date) }))
       const daily = Object.fromEntries(Object.entries(updated.daily || {}).map(([day, qty]) => [day, Number(qty) || 0]))
       const totals = calculateInventoryTotals({ ...itemForm, beginning, deliveries: formDeliveries, daily }, weeklyRanges, daysInMonth)
@@ -120,7 +120,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
 
   function beginAddItem() {
     setEditingItemNo(null)
-    setItemForm(blankItemForm())
+    setItemForm(blankItemForm(stockMonth))
     setAddItemOpen(true)
   }
 
@@ -138,7 +138,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
         : [''],
       lotNumbers: String(item.lot || '').split('\n').filter(Boolean).length ? String(item.lot || '').split('\n').filter(Boolean) : [''],
       beginning: item.beginning ?? '',
-      deliveries: item.deliveries?.length ? item.deliveries.map((delivery) => ({ date: toDateInput(delivery.date || ''), qty: delivery.qty ?? '', vendor: delivery.vendor || '' })) : [blankDelivery()],
+      deliveries: item.deliveries?.length ? item.deliveries.map((delivery) => ({ date: toDateInput(delivery.date || ''), qty: delivery.qty ?? '', vendor: delivery.vendor || '', createdAt: delivery.createdAt || '' })) : [blankDelivery(stockMonth)],
       daily: { ...(item.daily || {}) },
       stockCardEntries: item.stockCardEntries || [],
       ending: item.ending ?? '',
@@ -151,7 +151,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
   function updateDelivery(index, key, value) {
     setItemForm((current) => ({
       ...current,
-      deliveries: current.deliveries.map((delivery, rowIndex) => rowIndex === index ? { ...delivery, [key]: value } : delivery),
+      deliveries: current.deliveries.map((delivery, rowIndex) => rowIndex === index ? { ...delivery, [key]: value, createdAt: delivery.createdAt || new Date().toISOString() } : delivery),
     }))
   }
 
@@ -189,7 +189,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
     const beginning = Number(itemForm.beginning) || 0
     const deliveries = itemForm.deliveries
       .filter((delivery) => (delivery.qty !== '' && delivery.qty != null) || delivery.vendor.trim())
-      .map((delivery) => ({ date: toStockCardDate(delivery.date), qty: Number(delivery.qty) || 0, vendor: delivery.vendor.trim() }))
+      .map((delivery) => ({ date: toStockCardDate(delivery.date), qty: Number(delivery.qty) || 0, vendor: delivery.vendor.trim(), createdAt: delivery.createdAt || new Date().toISOString() }))
     const calculatedTotals = calculateInventoryTotals({ ...itemForm, beginning, deliveries }, weeklyRanges, daysInMonth)
     const newItem = {
       no: editingItemNo ?? Math.max(0, ...rows.map((item) => Number(item.no) || 0)) + 1,
@@ -218,7 +218,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
     setUnitFilter('all')
     setCategoryFilter('all')
     setSort('default')
-    setItemForm(blankItemForm())
+    setItemForm(blankItemForm(stockMonth))
     setEditingItemNo(null)
     setAddItemOpen(false)
   }
@@ -231,7 +231,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
     setRows((current) => current.filter((item) => item.no !== editingItemNo))
     setAddItemOpen(false)
     setEditingItemNo(null)
-    setItemForm(blankItemForm())
+    setItemForm(blankItemForm(stockMonth))
   }
 
   return (
@@ -241,7 +241,7 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
           <div><span className="ledger-kicker">E-STOCK / REGULAR</span><h2>Regular Inventory</h2><p>Monthly stock card · {monthLabel}</p></div>
           <div className="ledger-actions"><span className="sample-indicator"><i /> Sample data</span></div>
         </div>
-        <div className="regular-inventory-actions"><span>Sample only · not saved to database</span><div className="regular-toolbar-actions"><div className="regular-period-control"><span>Date / year</span><MonthYearPicker value={stockMonth} onChange={onStockMonthChange} /></div><ExportEstockButton rows={rows} preparedBy={preparedBy} preparedByPosition={preparedByPosition} activeSheet="regular" stockMonth={stockMonth} /><button className="regular-add-item-button" type="button" onClick={beginAddItem}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>Add item</button></div></div>
+        <div className="regular-inventory-actions"><span>Sample only · not saved to database</span><div className="regular-toolbar-actions"><ExportEstockButton rows={rows} preparedBy={preparedBy} preparedByPosition={preparedByPosition} activeSheet="regular" stockMonth={stockMonth} /><button className="regular-add-item-button" type="button" onClick={beginAddItem}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>Add item</button></div></div>
         <div className="regular-tools" role="search" aria-label="Filter Regular inventory items">
           <label className="regular-search"><span className="sr-only">Search Items</span><SearchIcon /><input type="search" placeholder="Search Items" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <label className="regular-select"><span>Unit of Measure</span><select value={unitFilter} onChange={(event) => setUnitFilter(event.target.value)}><option value="all">All units</option>{dropdownOptions.units.map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select></label>
@@ -250,26 +250,28 @@ export default function RegularInventory({ stockMonth, onStockMonthChange, onOpe
         </div>
         <div className="ledger-hint"><span>↔</span> Swipe or scroll horizontally to view all stock-card columns</div>
         {visibleRows.length === 0 && <p className="regular-empty-results">No items match your search or filters.</p>}
-        <MonthlyStockCard rows={visibleRows} periodLabels={weeklyRanges} stockMonth={stockMonth} regular monthLabel={monthLabel} onItemClick={beginEditItem} />
+        <MonthlyStockCard rows={visibleRows} periodLabels={weeklyRanges} stockMonth={stockMonth} regular monthLabel={monthLabel} onItemClick={beginEditItem} onStockMonthChange={onStockMonthChange} />
       </section>
-      {addItemOpen && <div className="regular-item-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setAddItemOpen(false) }}>
+      {addItemOpen && <div className="regular-item-modal-backdrop" role="presentation">
         <section className="regular-item-modal" role="dialog" aria-modal="true" aria-labelledby="regular-add-item-title">
           <div className="regular-item-modal-heading"><div><span className="ledger-kicker">E-STOCK / REGULAR · SAMPLE</span><h2 id="regular-add-item-title">{editingItemNo === null ? 'Add item' : 'Edit item'}</h2><p>This preview is not saved to the database.</p></div></div>
           <form className="regular-item-form" onSubmit={addSampleItem}>
-            <label className="regular-item-name-field">Item name<input name="name" value={itemForm.name} onChange={updateItemForm} placeholder="Medicine or supply name" required autoFocus /></label>
-            <label>Unit of measure<select name="unit" value={itemForm.unit} onChange={updateItemForm}><option value="">Select a unit</option>{itemForm.unit && !dropdownOptions.units.includes(itemForm.unit) && <option value={itemForm.unit}>{itemForm.unit}</option>}{dropdownOptions.units.map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select></label>
-            <label>Unit price<input name="price" type="number" min="0" step="0.01" value={itemForm.price} onChange={updateItemForm} placeholder="0.00" /></label>
-            <label>DPRI price<input name="dpri" type="number" min="0" step="0.01" value={itemForm.dpri} onChange={updateItemForm} placeholder="0.00" /></label>
+            <label className="regular-item-name-field">Item Name<input name="name" value={itemForm.name} onChange={updateItemForm} placeholder="Medicine Name" required autoFocus /></label>
+            <label>Unit of Measure<select name="unit" value={itemForm.unit} onChange={updateItemForm}><option value="">Select a unit</option>{itemForm.unit && !dropdownOptions.units.includes(itemForm.unit) && <option value={itemForm.unit}>{itemForm.unit}</option>}{dropdownOptions.units.map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select></label>
+            <label>Unit Price<input name="price" type="number" min="0" step="0.01" value={itemForm.price} onChange={updateItemForm} placeholder="0.00" /></label>
+            <label>DPRI Price<input name="dpri" type="number" min="0" step="0.01" value={itemForm.dpri} onChange={updateItemForm} placeholder="0.00" /></label>
             <label>Category<select name="category" value={itemForm.category} onChange={updateItemForm}><option value="">Select a category</option>{itemForm.category && !dropdownOptions.categories.includes(itemForm.category) && <option value={itemForm.category}>{itemForm.category}</option>}{dropdownOptions.categories.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
-            <label>Other category<select name="other" value={itemForm.other} onChange={updateItemForm}><option value="">Select other category</option>{itemForm.other && !otherCategoryOptions.includes(itemForm.other) && <option value={itemForm.other}>{itemForm.other}</option>}{otherCategoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
-            <label>Beginning balance<input name="beginning" type="number" min="0" step="1" value={itemForm.beginning} onChange={updateItemForm} placeholder="0" /></label>
-            <fieldset className="regular-lots-fieldset"><legend>Lot numbers</legend><div className="regular-lots-list">{itemForm.lotNumbers.map((lot, index) => <div className="regular-lot-fields" key={index}><label><span>{index === 0 ? 'Lot number' : `Lot number ${index + 1}`}</span><input value={lot} onChange={(event) => updateLotNumber(index, event.target.value)} placeholder="Lot number" /></label>{itemForm.lotNumbers.length > 1 && <button type="button" className="regular-remove-delivery" aria-label={`Remove lot number ${index + 1}`} onClick={() => setItemForm((current) => ({ ...current, lotNumbers: current.lotNumbers.filter((_, rowIndex) => rowIndex !== index) }))}>Remove</button>}</div>)}<button type="button" className="regular-add-delivery" onClick={() => setItemForm((current) => ({ ...current, lotNumbers: [...current.lotNumbers, ''] }))}>+ Add lot number</button></div></fieldset>
-            <fieldset className="regular-expiries-fieldset"><legend>Expiry dates</legend><div className="regular-expiries-list">{itemForm.expiryDates.map((expiry, index) => <div className="regular-expiry-fields" key={index}><label><span>{index === 0 ? 'Expiry date' : `Expiry date ${index + 1}`}</span><input type="date" value={expiry} onChange={(event) => updateExpiryDate(index, event.target.value)} /></label>{itemForm.expiryDates.length > 1 && <button type="button" className="regular-remove-delivery" aria-label={`Remove expiry date ${index + 1}`} onClick={() => setItemForm((current) => ({ ...current, expiryDates: current.expiryDates.filter((_, rowIndex) => rowIndex !== index) }))}>Remove</button>}</div>)}<button type="button" className="regular-add-delivery" onClick={() => setItemForm((current) => ({ ...current, expiryDates: [...current.expiryDates, ''] }))}>+ Add expiry date</button></div></fieldset>
-            <fieldset className="regular-deliveries-fieldset"><legend>Deliveries</legend>{itemForm.deliveries.map((delivery, index) => <div className="regular-delivery-fields" key={index}><label>Delivery date<input type="date" value={delivery.date} onChange={(event) => updateDelivery(index, 'date', event.target.value)} /></label><label>Qty delivered<input type="number" min="0" step="1" value={delivery.qty} onChange={(event) => updateDelivery(index, 'qty', event.target.value)} placeholder="0" /></label><label>Supplier<input value={delivery.vendor} onChange={(event) => updateDelivery(index, 'vendor', event.target.value)} placeholder="Supplier name" /></label>{itemForm.deliveries.length > 1 && <button type="button" className="regular-remove-delivery" onClick={() => setItemForm((current) => ({ ...current, deliveries: current.deliveries.filter((_, rowIndex) => rowIndex !== index) }))}>Remove</button>}</div>)}<button type="button" className="regular-add-delivery" onClick={() => setItemForm((current) => ({ ...current, deliveries: [...current.deliveries, { ...blankDelivery(), date: todayDateInput() }] }))}>+ Add delivery</button></fieldset>
-            <label>Ending balance<input type="number" value={calculatedTotals.ending} readOnly /></label>
-            <label>Monthly consumption<input type="number" value={calculatedTotals.monthly} readOnly /></label>
-            <fieldset className="regular-daily-fieldset"><legend>Daily consumption · days 1–{daysInMonth}</legend><div className="regular-daily-grid">{Array.from({ length: daysInMonth }, (_, index) => index + 1).map((day) => <label key={day}><span>{day}</span><input aria-label={`Day ${day} consumption`} type="number" min="0" step="1" value={itemForm.daily[day] ?? ''} onChange={(event) => updateDaily(day, event.target.value)} /></label>)}</div></fieldset>
-            <fieldset className="regular-weekly-fieldset"><legend>Weekly consumption</legend><div>{weeklyRanges.map((range, index) => <label key={range}>{range}<input type="number" value={calculatedTotals.weekly[index]} readOnly /></label>)}</div></fieldset>
+            <label>Other Category<select name="other" value={itemForm.other} onChange={updateItemForm}><option value="">Select other category</option>{itemForm.other && !otherCategoryOptions.includes(itemForm.other) && <option value={itemForm.other}>{itemForm.other}</option>}{otherCategoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
+            {editingItemNo !== null && isCarryForwardPeriod(stockMonth)
+              ? <label className="regular-calculated-field">Beginning Balance<output>{itemForm.beginning}</output></label>
+              : <label>Beginning Balance<input name="beginning" type="number" min="0" step="1" value={itemForm.beginning} onChange={updateItemForm} placeholder="0" /></label>}
+            <fieldset className="regular-lots-fieldset"><legend>Lot Numbers</legend><div className="regular-lots-list">{itemForm.lotNumbers.map((lot, index) => <div className="regular-lot-fields" key={index}><label><span>{index === 0 ? 'Lot Number' : `Lot Number ${index + 1}`}</span><input value={lot} onChange={(event) => updateLotNumber(index, event.target.value)} placeholder="Lot number" /></label>{itemForm.lotNumbers.length > 1 && <button type="button" className="regular-remove-delivery" aria-label={`Remove lot number ${index + 1}`} onClick={() => setItemForm((current) => ({ ...current, lotNumbers: current.lotNumbers.filter((_, rowIndex) => rowIndex !== index) }))}>Remove</button>}</div>)}<button type="button" className="regular-add-delivery" onClick={() => setItemForm((current) => ({ ...current, lotNumbers: [...current.lotNumbers, ''] }))}>+ Add lot number</button></div></fieldset>
+            <fieldset className="regular-expiries-fieldset"><legend>Expiry Dates</legend><div className="regular-expiries-list">{itemForm.expiryDates.map((expiry, index) => <div className="regular-expiry-fields" key={index}><label><span>{index === 0 ? 'Expiry Date' : `Expiry Date ${index + 1}`}</span><MDYDateInput value={expiry} onChange={(value) => updateExpiryDate(index, value)} /></label>{itemForm.expiryDates.length > 1 && <button type="button" className="regular-remove-delivery" aria-label={`Remove expiry date ${index + 1}`} onClick={() => setItemForm((current) => ({ ...current, expiryDates: current.expiryDates.filter((_, rowIndex) => rowIndex !== index) }))}>Remove</button>}</div>)}<button type="button" className="regular-add-delivery" onClick={() => setItemForm((current) => ({ ...current, expiryDates: [...current.expiryDates, ''] }))}>+ Add expiry date</button></div></fieldset>
+            <fieldset className="regular-deliveries-fieldset"><legend>Deliveries</legend>{itemForm.deliveries.map((delivery, index) => <div className="regular-delivery-fields" key={index}><label>Delivery Date<MDYDateInput value={delivery.date} onChange={(value) => updateDelivery(index, 'date', value)} /></label><label>Quantity Delivered<input type="number" min="0" step="1" value={delivery.qty} onChange={(event) => updateDelivery(index, 'qty', event.target.value)} placeholder="0" /></label><label>Supplier<input value={delivery.vendor} onChange={(event) => updateDelivery(index, 'vendor', event.target.value)} placeholder="Supplier name" /></label>{itemForm.deliveries.length > 1 && <button type="button" className="regular-remove-delivery" onClick={() => setItemForm((current) => ({ ...current, deliveries: current.deliveries.filter((_, rowIndex) => rowIndex !== index) }))}>Remove</button>}</div>)}<button type="button" className="regular-add-delivery" onClick={() => setItemForm((current) => ({ ...current, deliveries: [...current.deliveries, blankDelivery(stockMonth)] }))}>+ Add delivery</button></fieldset>
+            <label className="regular-calculated-field">Ending Balance<output>{calculatedTotals.ending}</output></label>
+            <label className="regular-calculated-field">Monthly Consumption<output>{calculatedTotals.monthly}</output></label>
+            <fieldset className="regular-daily-fieldset"><legend>Daily Consumption · days 1–{daysInMonth}</legend><div className="regular-daily-grid">{Array.from({ length: daysInMonth }, (_, index) => index + 1).map((day) => <label key={day}><span>{day}</span><input aria-label={`Day ${day} consumption`} type="number" min="0" step="1" value={itemForm.daily[day] ?? ''} onChange={(event) => updateDaily(day, event.target.value)} /></label>)}</div></fieldset>
+            <fieldset className="regular-weekly-fieldset"><legend>Weekly Consumption</legend><div>{weeklyRanges.map((range, index) => <label key={range}>{range}<output>{calculatedTotals.weekly[index]}</output></label>)}</div></fieldset>
             <div className="regular-item-form-actions"><button type="button" className="regular-stockcards-button" onClick={() => { const saved = rows.find((item) => item.no === editingItemNo) || rows[0] || {}; const deliveries = itemForm.deliveries.filter((delivery) => (delivery.qty !== '' && delivery.qty != null) || delivery.vendor.trim()).map((delivery) => ({ date: delivery.date, qty: Number(delivery.qty) || 0, vendor: delivery.vendor.trim() })); const daily = Object.fromEntries(Object.entries(itemForm.daily).map(([day, amount]) => [day, Number(amount) || 0])); const selected = { ...saved, no: editingItemNo ?? saved.no, name: itemForm.name, unit: itemForm.unit, category: itemForm.category, other: itemForm.other, beginning: Number(itemForm.beginning) || 0, deliveries, daily, stockCardEntries: reconcileStockCardEntries({ ...itemForm, deliveries, daily }, stockMonth), ending: calculatedTotals.ending, monthly: calculatedTotals.monthly, weekly: calculatedTotals.weekly }; const updateDraft = (updated) => setItemForm((current) => ({ ...current, beginning: updated.beginning, deliveries: updated.deliveries.map((delivery) => ({ date: toDateInput(delivery.date), qty: delivery.qty, vendor: delivery.vendor })), daily: updated.daily, stockCardEntries: updated.stockCardEntries })); onOpenStockCard?.(selected, stockMonth, 'regular', updateDraft) }}>Stock Cards</button>{editingItemNo !== null && <button type="button" className="regular-remove-delivery regular-delete-item-button" onClick={deleteSampleItem}>Delete item</button>}<button type="button" className="regular-item-cancel" onClick={() => { setAddItemOpen(false); setEditingItemNo(null) }}>Cancel</button><button type="submit" className="regular-add-item-button">{editingItemNo === null ? 'Add sample item' : 'Save sample changes'}</button></div>
           </form>
         </section>

@@ -1,11 +1,11 @@
+import formatDateMDY from '../utils/formatDateMDY.js'
+
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character])
 }
 
 function formatDate(value) {
-  if (!value) return ''
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`
+  return formatDateMDY(value)
 }
 
 export function createStockCardPrintDocument(item, stockMonth) {

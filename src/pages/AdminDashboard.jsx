@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import UserManagement from "./UserManagement.jsx";
 import RegularInventory, { sampleRegularRows } from "./RegularInventory.jsx";
 import RegularDropdownOptions from "./RegularDropdownOptions.jsx";
 import StockCardView from "./StockCardView.jsx";
-import DonationInventory from "./DonationInventory.jsx";
-import MhmapInventory from "./MhmapInventory.jsx";
+import DonationInventory, { sampleDonationRows } from "./DonationInventory.jsx";
+import MhmapInventory, { sampleMhmapRows } from "./MhmapInventory.jsx";
 import MonthlyConsumption from "./MonthlyConsumption.jsx";
 import InventoryReport from "./InventoryReport.jsx";
 import RPCIReport from "./RPCIReport.jsx";
+import StockMovements from "./StockMovements.jsx";
+import useInventoryRows from "../hooks/useInventoryRows.js";
+import {
+  buildStockCardMovements,
+  readSampleStockMovements,
+  sampleStockMovementsEvent,
+  synchronizeSampleStockMovements,
+} from "../utils/sampleStockMovements.js";
 const dashboardSectionKeys = [
   "overview",
   "regular",
@@ -20,6 +28,7 @@ const dashboardSectionKeys = [
   "rpci-regular",
   "rpci-donation",
   "user-management",
+  "stock-movements",
 ];
 
 function SidebarIcon({ name }) {
@@ -158,6 +167,54 @@ function getInitialSidebarOpen() {
   return typeof window === "undefined" ? true : window.innerWidth > 760;
 }
 
+function parseExpiryDate(value) {
+  const text = String(value || "").trim();
+  let match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (match) return new Date(Number(match[3]), Number(match[1]) - 1, Number(match[2]));
+  match = text.match(/^(\d{1,2})\/(\d{4})$/);
+  if (match) return new Date(Number(match[2]), Number(match[1]), 0);
+  match = text.match(/^(\d{4})$/);
+  if (match) return new Date(Number(match[1]), 11, 31);
+  return null;
+}
+
+function getExpiringSoonItems(section, rows, today, cutoff) {
+  return rows.flatMap((item) => {
+    const balance = Number(item.ending ?? item.beginning) || 0;
+    if (balance <= 0) return [];
+    const expiries = String(item.expiry || "").split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+    const lots = String(item.lot || "").split(/\r?\n/).map((value) => value.trim());
+    return expiries.flatMap((value, index) => {
+      const date = parseExpiryDate(value);
+      if (!date || date < today || date > cutoff) return [];
+      return [{
+        id: `${section}-${item.no}-${index}-${value}`,
+        section: section === "regular" ? "Regular" : section === "donation" ? "Donation" : "MHMAP",
+        itemName: item.name,
+        lot: lots[index] || "—",
+        balance,
+        expiry: date,
+      }];
+    });
+  });
+}
+
+function getLowStockItems(section, rows) {
+  return rows.flatMap((item) => {
+    const balance = Number(item.ending ?? item.beginning) || 0;
+    if (balance <= 0 || balance >= 100) return [];
+    return [{
+      id: `${section}-${item.no}-${item.name}`,
+      section: section === "regular" ? "Regular" : section === "donation" ? "Donation" : "MHMAP",
+      itemName: item.name,
+      lot: String(item.lot || "").split(/\r?\n/).filter(Boolean).join(", ") || "—",
+      balance,
+    }];
+  });
+}
+
 const sampleActivity = [
   {
     action: "Stock received",
@@ -181,6 +238,19 @@ const sampleActivity = [
     mark: "−",
   },
 ];
+
+function formatRecentActivityTime(createdAt, movementDate) {
+  if (!createdAt) return new Date(`${movementDate}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const timestamp = new Date(createdAt);
+  if (Number.isNaN(timestamp.getTime())) return new Date(`${movementDate}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const time = timestamp.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const isToday = timestamp.toDateString() === today.toDateString();
+  const isYesterday = timestamp.toDateString() === yesterday.toDateString();
+  const date = isToday ? "Today" : isYesterday ? "Yesterday" : timestamp.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return `${date}, ${time}`;
+}
 
 export default function AdminDashboard({
   user,
@@ -208,7 +278,26 @@ export default function AdminDashboard({
     stockCardActions.current = actions;
   }, []);
   const [stockMonth, setStockMonth] = useState(getSavedStockMonth);
+  const [overviewRegularRows] = useInventoryRows("regular", sampleRegularRows, stockMonth);
+  const [overviewDonationRows] = useInventoryRows("donation", sampleDonationRows, stockMonth);
+  const [overviewMhmapRows] = useInventoryRows("mhmap", sampleMhmapRows, stockMonth);
+  const [overviewMovements, setOverviewMovements] = useState(readSampleStockMovements);
+  const [showExpiringSoon, setShowExpiringSoon] = useState(false);
+  const [showLowStock, setShowLowStock] = useState(false);
   const [clockNow, setClockNow] = useState(() => new Date());
+  const today = new Date(clockNow.getFullYear(), clockNow.getMonth(), clockNow.getDate());
+  const expiryCutoff = new Date(today);
+  expiryCutoff.setDate(expiryCutoff.getDate() + 90);
+  const expiringSoonItems = [
+    ...getExpiringSoonItems("regular", overviewRegularRows, today, expiryCutoff),
+    ...getExpiringSoonItems("donation", overviewDonationRows, today, expiryCutoff),
+    ...getExpiringSoonItems("mhmap", overviewMhmapRows, today, expiryCutoff),
+  ].sort((left, right) => left.expiry - right.expiry || left.itemName.localeCompare(right.itemName));
+  const lowStockItems = [
+    ...getLowStockItems("regular", overviewRegularRows),
+    ...getLowStockItems("donation", overviewDonationRows),
+    ...getLowStockItems("mhmap", overviewMhmapRows),
+  ].sort((left, right) => left.balance - right.balance || left.itemName.localeCompare(right.itemName));
   const preparedByName = user?.fullName || user?.username || "";
   const preparedByPosition = (user?.positionTitle || "").toLocaleUpperCase();
   const [stockYear, stockMonthNumber] = stockMonth.split("-").map(Number);
@@ -217,6 +306,46 @@ export default function AdminDashboard({
     stockMonthNumber - 1,
     1,
   ).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const cardMovements = useMemo(() => [
+    ...buildStockCardMovements("regular", overviewRegularRows, stockMonth),
+    ...buildStockCardMovements("donation", overviewDonationRows, stockMonth),
+    ...buildStockCardMovements("mhmap", overviewMhmapRows, stockMonth),
+  ], [overviewRegularRows, overviewDonationRows, overviewMhmapRows, stockMonth]);
+  useEffect(() => {
+    setOverviewMovements(synchronizeSampleStockMovements(cardMovements, stockMonth));
+  }, [cardMovements, stockMonth]);
+  useEffect(() => {
+    const refresh = () => setOverviewMovements(readSampleStockMovements());
+    window.addEventListener(sampleStockMovementsEvent, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(sampleStockMovementsEvent, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+  const currentMonthMovements = overviewMovements.filter((movement) => movement.date?.startsWith(`${stockMonth}-`));
+  const latestMovements = [...currentMonthMovements].sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || b.date.localeCompare(a.date)).slice(0, 8);
+  const monthEndDay = new Date(stockYear, stockMonthNumber, 0).getDate();
+  const chartEndDay = stockMonth === `${clockNow.getFullYear()}-${String(clockNow.getMonth() + 1).padStart(2, "0")}`
+    ? Math.min(clockNow.getDate(), monthEndDay)
+    : monthEndDay;
+  const chartDayCount = Math.min(7, chartEndDay);
+  const chartDays = Array.from({ length: chartDayCount }, (_, index) => {
+    const date = new Date(stockYear, stockMonthNumber - 1, chartEndDay - chartDayCount + 1 + index);
+    const key = `${stockMonth}-${String(date.getDate()).padStart(2, "0")}`;
+    const dayMovements = currentMonthMovements.filter((movement) => movement.date === key);
+    return {
+      d: date.toLocaleDateString("en-US", { weekday: "short" }),
+      received: dayMovements.filter((movement) => movement.type === "in").reduce((sum, movement) => sum + (Number(movement.quantity) || 0), 0),
+      issued: dayMovements.filter((movement) => movement.type === "out").reduce((sum, movement) => sum + (Number(movement.quantity) || 0), 0),
+    };
+  });
+  const chartScale = Math.max(0, ...chartDays.flatMap((day) => [day.received, day.issued]));
+  const chartStockInTotal = chartDays.reduce((sum, day) => sum + day.received, 0);
+  const chartStockOutTotal = chartDays.reduce((sum, day) => sum + day.issued, 0);
+  const chartMovementTotal = chartStockInTotal + chartStockOutTotal;
+  const chartAxisStep = Math.max(1, 10 ** Math.floor(Math.log10(chartScale)) / 5);
+  const chartAxisMax = chartScale === 0 ? 0 : Math.ceil(chartScale / chartAxisStep) * chartAxisStep;
   const liveClockLabel = `${clockNow.toLocaleDateString("en-US", { weekday: "long" })}, ${clockNow.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })}, ${clockNow.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }).toUpperCase()}`;
 
   function scheduleSidebarAutoCollapse() {
@@ -491,14 +620,13 @@ export default function AdminDashboard({
             <span className="sidebar-label">User Management</span>
           </button>
           <button
-            className="sidebar-link"
+            className={`sidebar-link ${activeSection === "stock-movements" ? "active" : ""}`}
             title="Stock movements"
             type="button"
-            onClick={() => navigateToSection("overview")}
+            onClick={() => navigateToSection("stock-movements")}
           >
             <SidebarIcon name="movement" />
             <span className="sidebar-label">Stock movements</span>
-            <small>Sample</small>
           </button>
           <button
             className="sidebar-link"
@@ -531,7 +659,7 @@ export default function AdminDashboard({
         </div>
       </aside>
 
-      <section className={`dashboard-main ${["regular", "donation", "mhmap", "monthly-consumption", "inventory"].includes(activeSection) ? "dashboard-main-inventory" : ""}`} id="overview">
+      <section className={`dashboard-main ${activeSection === "overview" ? "dashboard-main-overview" : ""} ${["regular", "donation", "mhmap", "monthly-consumption", "inventory"].includes(activeSection) ? "dashboard-main-inventory" : ""}`} id="overview">
         <header className="dashboard-header dashboard-header--actions-only">
           <div className="dashboard-header-actions">
             <time className="dashboard-live-clock">{liveClockLabel}</time>
@@ -572,94 +700,118 @@ export default function AdminDashboard({
                   <span className="metric-positive">+12</span> this month
                 </p>
               </article>
-              <article className="metric-card">
+              <button className="metric-card metric-card-button" type="button" aria-expanded={showLowStock} aria-controls="low-stock-details" onClick={() => setShowLowStock((visible) => !visible)}>
                 <div className="metric-label">
                   LOW STOCK ITEMS <span className="metric-icon amber">!</span>
                 </div>
-                <strong>08</strong>
-                <p>
-                  <span className="metric-warning">Needs attention</span>
-                </p>
-              </article>
-              <article className="metric-card">
+                <strong>{lowStockItems.length.toLocaleString("en-US", { minimumIntegerDigits: 2 })}</strong>
+                <p><span className="metric-warning">1–99 units · {showLowStock ? "Hide items" : "View items"}</span></p>
+              </button>
+              <button className="metric-card metric-card-button" type="button" aria-expanded={showExpiringSoon} aria-controls="expiring-soon-details" onClick={() => setShowExpiringSoon((visible) => !visible)}>
                 <div className="metric-label">
                   EXPIRING SOON <span className="metric-icon blue">◷</span>
                 </div>
-                <strong>03</strong>
-                <p>Within the next 90 days</p>
-              </article>
+                <strong>{expiringSoonItems.length.toLocaleString("en-US", { minimumIntegerDigits: 2 })}</strong>
+                <p>Lots within the next 90 days · {showExpiringSoon ? "Hide items" : "View items"}</p>
+              </button>
               <article className="metric-card">
                 <div className="metric-label">
-                  STOCK MOVEMENTS <span className="metric-icon violet">↗</span>
+                  MOVEMENT RECORDS <span className="metric-icon violet">↗</span>
                 </div>
-                <strong>36</strong>
-                <p>Recorded this month</p>
+                <strong>{currentMonthMovements.length.toLocaleString("en-US")}</strong>
+                <p>Transactions in {stockMonthLabel}</p>
               </article>
             </section>
+
+            {showLowStock && <section className="dashboard-card expiring-soon-panel" id="low-stock-details" aria-label="Items with low stock">
+              <div className="card-heading">
+                <div><h2>Low Stock Items</h2><p>In-stock items with fewer than 100 units, lowest balance first</p></div>
+                <button className="text-button" type="button" onClick={() => setShowLowStock(false)}>Close</button>
+              </div>
+              {lowStockItems.length ? <div className="low-stock-list">
+                {lowStockItems.map((item) => <div className="low-stock-row" key={item.id}>
+                  <span className="expiring-section">{item.section}</span>
+                  <strong>{item.itemName}</strong>
+                  <span>Lot: {item.lot}</span>
+                  <span className="low-stock-balance">{item.balance.toLocaleString("en-US")} units</span>
+                </div>)}
+              </div> : <p className="expiring-soon-empty">No in-stock items are below 100 units.</p>}
+            </section>}
+
+            {showExpiringSoon && <section className="dashboard-card expiring-soon-panel" id="expiring-soon-details" aria-label="Items expiring within 90 days">
+              <div className="card-heading">
+                <div><h2>Items Expiring Within 90 Days</h2><p>In-stock lots, earliest expiry first</p></div>
+                <button className="text-button" type="button" onClick={() => setShowExpiringSoon(false)}>Close</button>
+              </div>
+              {expiringSoonItems.length ? <div className="expiring-soon-list">
+                {expiringSoonItems.map((item) => <div className="expiring-soon-row" key={item.id}>
+                  <span className="expiring-section">{item.section}</span>
+                  <strong>{item.itemName}</strong>
+                  <span>Lot: {item.lot}</span>
+                  <span>Balance: {item.balance.toLocaleString("en-US")}</span>
+                  <time>{item.expiry.toLocaleDateString("en-US")}</time>
+                </div>)}
+              </div> : <p className="expiring-soon-empty">No in-stock items expire within the next 90 days.</p>}
+            </section>}
 
             <div className="dashboard-content-grid">
               <section className="dashboard-card movement-card" id="reports">
                 <div className="card-heading">
                   <div>
-                    <h2>Stock movement</h2>
-                    <p>Sample activity this week</p>
+                    <h2>Stock Movements</h2>
+                    <p>Daily quantities · last 7 days of {stockMonthLabel}</p>
                   </div>
-                  <span className="period-chip">This week⌄</span>
+                  <button className="overview-chart-print" type="button" onClick={() => window.print()}>Print graph</button>
                 </div>
                 <div className="chart-total">
-                  <strong>126</strong>
-                  <span>items moved</span>
+                  <strong>{chartMovementTotal.toLocaleString("en-US")}</strong>
+                  <span>units moved</span>
                 </div>
-                <div
-                  className="movement-chart"
-                  role="img"
-                  aria-label="Sample stock movement chart for Monday through Sunday"
-                >
-                  {[
-                    { d: "Mon", a: 46, b: 25 },
-                    { d: "Tue", a: 64, b: 38 },
-                    { d: "Wed", a: 42, b: 52 },
-                    { d: "Thu", a: 77, b: 37 },
-                    { d: "Fri", a: 59, b: 49 },
-                    { d: "Sat", a: 35, b: 22 },
-                    { d: "Sun", a: 26, b: 16 },
-                  ].map((day) => (
-                    <div className="chart-day" key={day.d}>
-                      <div className="chart-bars">
-                        <i style={{ height: `${day.a}%` }} />
-                        <i style={{ height: `${day.b}%` }} />
-                      </div>
-                      <span>{day.d}</span>
-                    </div>
-                  ))}
+                <div className="chart-movement-totals" aria-label={`Last 7 days: Stock In ${chartStockInTotal} units, Stock Out ${chartStockOutTotal} units`}>
+                  <span><i className="legend-in" />Stock In <strong>{chartStockInTotal.toLocaleString("en-US")}</strong></span>
+                  <span><i className="legend-out" />Stock Out <strong>{chartStockOutTotal.toLocaleString("en-US")}</strong></span>
                 </div>
+                <svg className="movement-chart" viewBox="0 0 760 270" role="img" aria-label={`Stock In and Stock Out quantities by day for the last seven days of ${stockMonthLabel}`}>
+                  {[0, 1, 2, 3, 4, 5].map((tick) => {
+                    const y = 18 + tick * 40;
+                    const value = chartAxisMax === 0 ? 0 : Math.round((chartAxisMax * (5 - tick)) / 5);
+                    return <g key={tick}><line x1="58" x2="748" y1={y} y2={y} stroke="#e4e9e7" strokeWidth="1" /><text x="48" y={y + 4} textAnchor="end" fill="#738078" fontSize="12">{value.toLocaleString("en-US")}</text></g>;
+                  })}
+                  {chartDays.map((day, index) => {
+                    const receivedHeight = day.received ? Math.max(2, (day.received / chartAxisMax) * 200) : 0;
+                    const issuedHeight = day.issued ? Math.max(2, (day.issued / chartAxisMax) * 200) : 0;
+                    const x = 58 + ((index + 0.5) * 690) / chartDays.length - 20;
+                    return <g key={`${day.d}-${index}`}><rect x={x - 8} y={218 - receivedHeight} width="18" height={receivedHeight} rx="1" fill="#4298ae" /><rect x={x + 12} y={218 - issuedHeight} width="18" height={issuedHeight} rx="1" fill="#8fc5a0" /><text x={x + 20} y="247" textAnchor="middle" fill="#738078" fontSize="12">{day.d}</text></g>;
+                  })}
+                </svg>
                 <div className="chart-legend">
-                  <span>
-                    <i className="legend-in" />
-                    Stock received
-                  </span>
-                  <span>
-                    <i className="legend-out" />
-                    Stock issued
-                  </span>
+                  <span><i className="legend-in" />Stock In</span>
+                  <span><i className="legend-out" />Stock Out</span>
                 </div>
               </section>
 
               <section className="dashboard-card activity-card" id="activity">
                 <div className="card-heading">
                   <div>
-                    <h2>Recent activity</h2>
-                    <p>Latest sample stock updates</p>
+                    <h2>Recent Activity</h2>
+                    <p>Latest 8 transactions · {stockMonthLabel}</p>
                   </div>
-                  <a href="#activity">
+                  <button className="text-button" type="button" onClick={() => navigateToSection("stock-movements")}>
                     View all <span>→</span>
-                  </a>
+                  </button>
                 </div>
                 <div className="activity-list">
-                  {sampleActivity.map((item) => (
+                  {latestMovements.map((movement) => {
+                    const item = {
+                      action: movement.type === "in" ? "Stock In" : "Stock Out",
+                      detail: `${movement.section === "regular" ? "Regular Stock" : movement.section === "donation" ? "Donation" : "MHMAP"} · ${movement.itemName} · ${Number(movement.quantity) || 0} units · ${movement.party || "No supplier / office"}`,
+                      time: formatRecentActivityTime(movement.createdAt, movement.date),
+                      mark: movement.type === "in" ? "+" : "−",
+                    };
+                    return (
                     <article
                       className="activity-row"
-                      key={`${item.action}-${item.item}`}
+                      key={movement.id}
                     >
                       <span
                         className={`activity-mark ${item.mark === "!" ? "activity-alert" : ""}`}
@@ -668,13 +820,13 @@ export default function AdminDashboard({
                       </span>
                       <div className="activity-copy">
                         <strong>{item.action}</strong>
-                        <span>
-                          {item.item} · {item.detail}
-                        </span>
+                        <span>{item.detail}</span>
                       </div>
                       <time>{item.time}</time>
                     </article>
-                  ))}
+                    );
+                  })}
+                  {!latestMovements.length && <p className="activity-empty">No stock movements recorded in {stockMonthLabel}.</p>}
                 </div>
               </section>
 
@@ -794,6 +946,14 @@ export default function AdminDashboard({
 
         {activeSection === "user-management" && (
           <UserManagement csrfToken={csrfToken} onUserUpdated={onUserUpdated} />
+        )}
+
+        {activeSection === "stock-movements" && (
+          <StockMovements
+            key={stockMonth}
+            stockMonth={stockMonth}
+            onStockMonthChange={setStockMonth}
+          />
         )}
 
         {activeSection === "monthly-consumption" && (

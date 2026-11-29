@@ -361,3 +361,39 @@ Inventory weekly ranges through day 31 - November 28, 2026
 - Made daily consumption inputs, monthly inventory day columns, monthly totals, and weekly totals respect the selected month's actual number of days (for example, 30 days in November and 28 in non-leap February).
 - Updated the E-STOCK Excel export for Regular, Donation, MHMAP, and Inventory Report with the same weekly headings; out-of-month day columns are blanked and hidden based on the selected month.
 
+Inventory table month heading picker - November 29, 2026
+- Made the month/year heading inside the Regular, Donation, and MHMAP stock-card tables clickable; it opens the same month/year picker as the toolbar and updates the selected inventory period.
+- Rendered the picker popover through a page-level portal so the table's horizontal scrolling container does not clip it.
+- Removed the redundant Date / Year picker beside Export Excel; the table month heading remains the period selector.
+
+Landscape inventory item editor - November 29, 2026
+- Widened Regular, Donation, and MHMAP Add/Edit item modals and reorganized fields into desktop columns, including side-by-side Lot numbers and Expiry dates.
+- Expanded the desktop daily-consumption grid to 16 columns and added responsive tablet/mobile layouts to reduce vertical scrolling while keeping smaller screens usable.
+- Positioned Stock Cards, Delete, Cancel, and Save changes at the top-right of the wide editor modal; kept actions in flow on smaller screens.
+
+Consistent MM/DD/YYYY date display - November 29, 2026
+- Replaced locale-dependent Add/Edit expiry and delivery date displays with a fixed `MM/DD/YYYY` input that retains a calendar picker.
+- Standardized delivery dates to `MM/DD/YYYY` in inventory tables, Inventory Report, RPCI, Stock Card print view, and Excel exports.
+
+Inventory item form consumption labels - November 29, 2026
+- Made Ending Balance, Monthly Consumption, and Weekly Consumption calculated values display-only in the Regular and Donation item forms.
+- Standardized the form headings to Daily Consumption, Monthly Consumption, and Weekly Consumption.
+
+Stock movements and dashboard activity - November 29, 2026
+- Added Stock Movements for Regular Stocks, Donation, and MHMAP, with Stock In / Stock Out entries that update the selected inventory period and its Stock Card balance.
+- Synced delivery receipts and Stock Card issues to the transaction history; removing a delivery or ledger entry removes its corresponding movement.
+- Connected Overview's monthly movement count, recent activity, and daily Stock In / Stock Out graph to the same saved movement list used by Transaction History.
+- Reconciled existing Stock Card entries into the movement list so Overview and Stock Movements show the same records; kept the graph's items-moved total as the sum of quantities, separate from the transaction count.
+- Prevented the Stock Movements page from running a second destructive ledger reconciliation on mount, so changing sidebar pages does not drop movements from the saved history.
+- Clarified Overview labels: monthly movement-record count, last-seven-days units moved, and latest eight transactions.
+- Sorted Recent Activity by saved time before transaction date so newly saved Stock Card entries appear among the latest eight even when other ledger dates are later.
+- Reloaded inventory rows synchronously when the selected month or section changes, preventing Overview from briefly deriving movements for a new month from the previous month's rows.
+- Added separate Stock In and Stock Out unit totals for the same seven-day period shown in the Overview graph.
+- Updated Print graph to landscape A4, print only the graph card, and fit it on one page without repeating the fixed-position card on subsequent pages; preserved visible Stock In / Stock Out color markers in the print legend.
+- Made the Overview Expiring Soon count dynamic across Regular, Donation, and MHMAP for in-stock expiry lots within the next 90 days; added a clickable list sorted by expiry date.
+- Made Overview Low Stock Items dynamic across Regular, Donation, and MHMAP using the Inventory Report threshold of 1–99 ending units; added a clickable list sorted from lowest balance to highest.
+- Fixed the Overview stock movement chart's empty state so its axis displays 0 throughout when there are no movements.
+- Updated Inventory Report stock-status thresholds: 0 or below is Out of Stock, 1–99 is Critical Stock, and 100 or more is In Stock.
+- Added a Stock Movements shortcut from Overview's Recent activity and a Print graph action.
+- Kept sample movement and inventory data in browser local storage; this sample mode is not connected to the database.
+

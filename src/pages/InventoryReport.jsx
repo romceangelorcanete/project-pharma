@@ -5,6 +5,7 @@ import { sampleRegularRows } from './RegularInventory.jsx'
 import { sampleDonationRows } from './DonationInventory.jsx'
 import { sampleMhmapRows } from './MhmapInventory.jsx'
 import useInventoryRows from '../hooks/useInventoryRows.js'
+import formatDateMDY from '../utils/formatDateMDY.js'
 import './InventoryReport.css'
 
 const groupLabels = [
@@ -21,7 +22,7 @@ const weeklyLabels = {
 function statusFor(item) {
   const balance = Number(item.ending ?? item.beginning ?? 0)
   if (balance <= 0) return 'Out of stock'
-  if (balance <= 10) return 'Critical stock'
+  if (balance < 100) return 'Critical stock'
   return 'In stock'
 }
 
@@ -32,7 +33,7 @@ function lines(value) {
 function deliveryLines(item, field) {
   return (item.deliveries || []).map((delivery) => field === 'qty'
     ? [delivery.qty, delivery.vendor].filter(Boolean).join(' ')
-    : delivery.date).filter(Boolean)
+    : formatDateMDY(delivery.date)).filter(Boolean)
 }
 
 function ReportSection({ group, search }) {

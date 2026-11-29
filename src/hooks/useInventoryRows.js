@@ -5,6 +5,10 @@ const storagePrefix = 'pharma-sample-inventory:'
 const syncEventName = 'pharma-sample-inventory-change'
 const basePeriod = '2026-11'
 
+export function isCarryForwardPeriod(period) {
+  return period > basePeriod
+}
+
 function periodKey(section, period) {
   return `${storagePrefix}${section}:${period}`
 }
@@ -323,15 +327,21 @@ export function useInventoryYearRows(section, fallbackRows, year) {
 }
 
 export default function useInventoryRows(section, fallbackRows, period = basePeriod) {
-  const [rows, setRowsState] = useState(() => readInventoryRows(section, fallbackRows, period))
+  const [rowState, setRowState] = useState(() => ({ section, fallbackRows, period, rows: readInventoryRows(section, fallbackRows, period) }))
   const dirtyRef = useRef(false)
+  const sourceMatches = rowState.section === section && rowState.fallbackRows === fallbackRows && rowState.period === period
+  if (!sourceMatches) {
+    dirtyRef.current = false
+    setRowState({ section, fallbackRows, period, rows: readInventoryRows(section, fallbackRows, period) })
+  }
+  const rows = sourceMatches ? rowState.rows : readInventoryRows(section, fallbackRows, period)
 
   useEffect(() => {
     const handleSync = (event) => {
       if (event.type === 'storage') {
-        if (event.key === periodKey(section, period) || event.key === null) setRowsState(rowsForPeriod(section, fallbackRows, period))
+        if (event.key === periodKey(section, period) || event.key === null) setRowState((current) => ({ ...current, rows: rowsForPeriod(section, fallbackRows, period) }))
       } else if (event.detail?.section === section) {
-        if (event.detail.period === period) setRowsState(event.detail.rows)
+        if (event.detail.period === period) setRowState((current) => ({ ...current, rows: event.detail.rows }))
       }
     }
     window.addEventListener(syncEventName, handleSync)
@@ -350,7 +360,7 @@ export default function useInventoryRows(section, fallbackRows, period = basePer
 
   const setRows = useCallback((nextRows) => {
     dirtyRef.current = true
-    setRowsState(nextRows)
+    setRowState((current) => ({ ...current, rows: typeof nextRows === 'function' ? nextRows(current.rows) : nextRows }))
   }, [])
   return [rows, setRows]
 }

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
+import { isCarryForwardPeriod } from '../hooks/useInventoryRows.js'
 import './StockCardView.css'
 
 function toISODate(value = '') {
@@ -12,7 +13,7 @@ function displayDate(value) {
   const iso = toISODate(value)
   if (!iso) return ''
   const [year, month, day] = iso.split('-')
-  return `${Number(month)}/${Number(day)}/${year}`
+  return `${month}/${day}/${year}`
 }
 
 function isDateInStockMonth(value, stockMonth) {
@@ -36,7 +37,7 @@ function getSavedHistory(item, section, stockMonth) {
       const entries = Array.isArray(savedItem.stockCardEntries) && savedItem.stockCardEntries.length
         ? savedItem.stockCardEntries.filter((entry) => isDateInStockMonth(entry.date, period))
         : [
-          ...(savedItem.deliveries || []).filter((delivery) => isDateInStockMonth(delivery.date, period)).map((delivery) => ({ date: toISODate(delivery.date), reference: delivery.vendor || '', receipt: Number(delivery.qty) || 0, issue: 0, office: '', days: '' })),
+      ...(savedItem.deliveries || []).filter((delivery) => isDateInStockMonth(delivery.date, period)).map((delivery) => ({ date: toISODate(delivery.date), reference: delivery.vendor || '', receipt: Number(delivery.qty) || 0, issue: 0, office: '', days: '', createdAt: delivery.createdAt || '' })),
           ...Object.entries(savedItem.daily || {}).filter(([day, qty]) => day !== 'return' && Number(qty) > 0).map(([day, qty]) => ({ date: `${period}-${String(day).padStart(2, '0')}`, reference: '', receipt: 0, issue: Number(qty) || 0, office: '', days: '' })),
         ]
       periods.push({ period, beginning: Number(savedItem.beginning) || 0, entries: entries.map((entry) => ({ ...entry, date: toISODate(entry.date) })).sort((left, right) => left.date.localeCompare(right.date)) })
@@ -85,7 +86,7 @@ function getInitialRows(item, stockMonth) {
       .map((row) => ({ ...row, date: toISODate(row.date) }))
       .sort((left, right) => left.date.localeCompare(right.date))
     : [
-      ...(item.deliveries || []).filter((delivery) => isDateInStockMonth(delivery.date, stockMonth)).map((delivery) => ({ date: toISODate(delivery.date), reference: delivery.vendor || '', receipt: Number(delivery.qty) || 0, issue: 0, office: '', days: '' })),
+      ...(item.deliveries || []).filter((delivery) => isDateInStockMonth(delivery.date, stockMonth)).map((delivery) => ({ date: toISODate(delivery.date), reference: delivery.vendor || '', receipt: Number(delivery.qty) || 0, issue: 0, office: '', days: '', createdAt: delivery.createdAt || '' })),
       ...Object.entries(item.daily || {}).filter(([day, qty]) => day !== 'return' && Number(qty) > 0).map(([day, qty]) => ({ date: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`, reference: '', receipt: 0, issue: Number(qty) || 0, office: '', days: '' })),
     ].sort((left, right) => left.date.localeCompare(right.date))
 
@@ -131,7 +132,7 @@ export default function StockCardView({ item, stockMonth, returnSection, onBack,
     const entries = rows.filter((row) => hasEntry(row))
       .map((row) => ({ ...row, date: row.date || todayISO(stockMonth, useSelectedMonth) }))
       .sort((left, right) => toISODate(left.date).localeCompare(toISODate(right.date)))
-    const deliveries = entries.filter((row) => Number(row.receipt) > 0 || row.reference && Number(row.issue) === 0).map((row) => ({ date: row.date, qty: Number(row.receipt) || 0, vendor: row.reference || '' }))
+    const deliveries = entries.filter((row) => Number(row.receipt) > 0 || row.reference && Number(row.issue) === 0).map((row) => ({ date: row.date, qty: Number(row.receipt) || 0, vendor: row.reference || '', createdAt: row.createdAt || '' }))
     const daily = entries.reduce((result, row) => {
       if (Number(row.issue) > 0) {
         const day = Number(row.date.slice(8, 10))
@@ -159,6 +160,7 @@ export default function StockCardView({ item, stockMonth, returnSection, onBack,
       const next = current.map((row, rowIndex) => rowIndex === index ? {
         ...row,
         date: row.date || value !== '' ? row.date || todayISO(stockMonth, useSelectedMonth) : '',
+        createdAt: row.createdAt || new Date().toISOString(),
         [key]: value,
       } : row)
       if (index === next.length - 1 && hasEntry(next[index])) next.push({ date: '', reference: '', receipt: '', issue: '', office: '', days: '' })
@@ -179,7 +181,7 @@ export default function StockCardView({ item, stockMonth, returnSection, onBack,
         <div className="stock-card-sheet-heading">
           <div className="stock-card-main-title">STOCK CARD</div>
           <div className="stock-card-stock-no"><span>Stock No.:</span><strong>{item.no}</strong></div>
-          <div className="stock-card-item-name">Item {item.no} {item.name}</div>
+          <div className="stock-card-item-name">{item.name}</div>
           <div className="stock-card-description"><span>Description:</span><strong>{item.category || item.other || ''}</strong></div>
           <div className="stock-card-reorder"><span>Re-order Point</span><strong>—</strong></div>
           <div className="stock-card-unit-measure"><span>Unit of Measurement:</span><strong>{item.unit || ''}</strong></div>
@@ -204,7 +206,7 @@ export default function StockCardView({ item, stockMonth, returnSection, onBack,
                   })}
                 </Fragment>
               })}
-              <tr className="stock-card-opening-row"><td>{beginningBalance > 0 ? displayDate(todayISO(stockMonth, useSelectedMonth)) : ''}</td><td>Beginning balance</td><td></td><td></td><td></td><td><input aria-label="Beginning balance" type="number" min="0" value={beginningBalance} onChange={(event) => { setBeginningBalance(Number(event.target.value) || 0); setIsDirty(true) }} /></td><td></td></tr>
+              <tr className="stock-card-opening-row"><td>{beginningBalance > 0 ? displayDate(todayISO(stockMonth, useSelectedMonth)) : ''}</td><td>Beginning balance</td><td></td><td></td><td></td><td>{isCarryForwardPeriod(stockMonth) ? beginningBalance : <input aria-label="Beginning balance" type="number" min="0" value={beginningBalance} onChange={(event) => { setBeginningBalance(Number(event.target.value) || 0); setIsDirty(true) }} />}</td><td></td></tr>
               {sheetRows.map((row, index) => <tr key={index}>
                 <td>{displayDate(row.date)}</td>
                 <td><input aria-label={`Row ${index + 1} reference`} value={row.reference ?? ''} onChange={(event) => updateCell(index, 'reference', event.target.value)} /></td>
