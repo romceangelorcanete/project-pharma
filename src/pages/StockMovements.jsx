@@ -28,6 +28,14 @@ function idFor(item) {
   return `${item.no}::${item.name}`;
 }
 
+function createMovementId() {
+  return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+}
+
+function currentTimestamp() {
+  return new Date().toISOString();
+}
+
 function dateForMonth(period) {
   const [year, month] = period.split("-").map(Number);
   const day = Math.min(
@@ -222,7 +230,7 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
       return;
     }
     const transaction = {
-      id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`,
+      id: createMovementId(),
       section: form.section,
       type: form.type,
       itemNo: selectedItem.no,
@@ -232,7 +240,7 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
       party: form.party.trim(),
       reference: form.reference.trim(),
       remarks: form.remarks.trim(),
-      createdAt: new Date().toISOString(),
+      createdAt: currentTimestamp(),
     };
 
     let updatedItem;

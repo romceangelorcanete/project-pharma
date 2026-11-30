@@ -8,7 +8,7 @@ import useInventoryRows, {
   persistInventoryRows,
 } from "../hooks/useInventoryRows.js";
 import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
-import { reconcileStockCardEntries } from "../utils/stockCardEntries.js";
+import { reconcileStockCardEntries, timestampChangedDailyIssues } from "../utils/stockCardEntries.js";
 import "./RegularInventory.css";
 import "./DonationInventory.css";
 
@@ -79,7 +79,6 @@ export const sampleDonationRows = [
     weekly: [5, 0, 0, 0, 0],
   },
 ];
-
 const donationWeeklyRanges = ["1-7", "8-14", "15-21", "22-28", "29-31"];
 const todayDateInput = () => {
   const today = new Date();
@@ -267,6 +266,8 @@ export default function DonationInventory({
     return () => registerStockCardReturnUpdater(null);
   }, [
     registerStockCardReturnUpdater,
+    setRows,
+    draftStorageKey,
     itemForm,
     editingNo,
     rows,
@@ -384,8 +385,13 @@ export default function DonationInventory({
       beginning,
       deliveries,
       daily,
-      stockCardEntries: reconcileStockCardEntries(
-        { ...itemForm, beginning, deliveries, daily },
+      stockCardEntries: timestampChangedDailyIssues(
+        reconcileStockCardEntries(
+          { ...itemForm, beginning, deliveries, daily },
+          stockMonth,
+        ),
+        rows.find((item) => item.no === editingNo)?.daily,
+        daily,
         stockMonth,
       ),
       ending: calculatedTotals.ending,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import "./MDYDateInput.css";
 
 function toDisplayDate(value = "") {
@@ -27,13 +27,12 @@ function toISODate(value = "") {
 }
 
 export default function MDYDateInput({ value = "", onChange, ...props }) {
-  const [text, setText] = useState(() => toDisplayDate(value));
+  const [draft, setDraft] = useState(() => ({ sourceValue: value, text: toDisplayDate(value) }));
   const pickerRef = useRef(null);
-
-  useEffect(() => setText(toDisplayDate(value)), [value]);
+  const text = draft.sourceValue === value ? draft.text : toDisplayDate(value);
 
   function updateText(nextText) {
-    setText(nextText);
+    setDraft({ sourceValue: value, text: nextText });
     const iso = toISODate(nextText);
     if (iso) onChange(iso);
     else if (!nextText.trim()) onChange("");
@@ -49,7 +48,8 @@ export default function MDYDateInput({ value = "", onChange, ...props }) {
         value={text}
         onChange={(event) => updateText(event.target.value)}
         onBlur={() => {
-          if (text && !toISODate(text)) setText(toDisplayDate(value));
+          if (text && !toISODate(text))
+            setDraft({ sourceValue: value, text: toDisplayDate(value) });
         }}
       />
       <button

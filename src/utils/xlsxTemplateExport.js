@@ -214,9 +214,9 @@ function clearReferenceErrors(xml) {
 }
 
 const inventoryReportGroups = (regularRows, donationRows, mhmapRows) => [
-  { startRow: 4, endRow: 475, rows: regularRows },
-  { startRow: 478, endRow: 571, rows: donationRows },
-  { startRow: 574, endRow: 593, rows: mhmapRows },
+  { startRow: 4, endRow: 1060, rows: regularRows },
+  { startRow: 1063, endRow: 2119, rows: donationRows },
+  { startRow: 2122, endRow: 3178, rows: mhmapRows },
 ]
 
 function inventoryReportCellValues(item, rowNumber) {
@@ -452,19 +452,24 @@ function adjustInventoryReportRowHeights(xml, group) {
 function rpciCellValues(item) {
   const deliveries = item?.deliveries || []
   const price = Number(String(item?.price ?? '').replace(/[^\d.-]/g, '')) || ''
+  const monthlyConsumption = Number(item?.monthly) || 0
   return {
     C: item?.name || '',
     D: item?.stockNumber || '',
     E: item?.unit || '',
     F: price,
-    G: item ? Number(item.ending ?? item.beginning) || 0 : '',
-    H: item ? Number(item.ending ?? item.beginning) || 0 : '',
+    G: item ? monthlyConsumption : '',
+    H: item ? monthlyConsumption : '',
     I: '',
     J: '',
     K: deliveryDates(deliveries),
     L: deliveryQuantities(deliveries),
   }
 }
+
+const RPCI_SECTION_END_ROW = 1071;
+const RPCI_MHMAP_START_ROW = 1076;
+const RPCI_MHMAP_END_ROW = 2132;
 
 function prepareDataRows(xml, startRow, endRow, visibleRows) {
   const lastVisibleRow = startRow + visibleRows - 1
@@ -652,31 +657,31 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
     {
       file: 'xl/worksheets/sheet5.xml',
       reportGroups: inventoryReportGroups(regularRows, donationRows, mhmapRows),
-      reportWeekHeaderRows: [3, 477, 573],
+      reportWeekHeaderRows: [3, 1062, 2121],
       clearReferenceErrors: true,
       reportTitleCell: 'A1',
-      preparedByCell: 'B597',
-      preparedByPositionCell: 'B598',
+      preparedByCell: 'B3182',
+      preparedByPositionCell: 'B3183',
       uppercasePreparedBy: true,
-      sectionTitles: [{ cell: 'A476', value: 'DONATION' }],
+      sectionTitles: [{ cell: 'A1061', value: 'DONATION' }],
     },
-    { file: 'xl/worksheets/sheet6.xml', rpciGroups: [{ startRow: 15, endRow: 486, rows: regularRows }], preparedByCell: 'C491', preparedByPositionCell: 'C492', rpcIPositionTitleCase: true },
+    { file: 'xl/worksheets/sheet6.xml', rpciGroups: [{ startRow: 15, endRow: RPCI_SECTION_END_ROW, rows: regularRows }], preparedByCell: 'C1076', preparedByPositionCell: 'C1077', rpcIPositionTitleCase: true },
     {
       file: 'xl/worksheets/sheet7.xml',
       rpciGroups: [
-        { startRow: 15, endRow: 107, rows: donationRows },
-        { startRow: 112, endRow: 131, rows: mhmapRows },
+        { startRow: 15, endRow: RPCI_SECTION_END_ROW, rows: donationRows },
+        { startRow: RPCI_MHMAP_START_ROW, endRow: RPCI_MHMAP_END_ROW, rows: mhmapRows },
       ],
-      preparedByCell: 'C134',
-      preparedByPositionCell: 'C135',
+      preparedByCell: 'C2137',
+      preparedByPositionCell: 'C2138',
       rpcIPositionTitleCase: true,
     },
     {
       file: 'xl/worksheets/sheet4.xml',
       groups: [
-        { rows: monthlyConsumptionRows?.regular || regularRows, startRow: 4, endRow: 475, averageMonths: 9 },
-        { rows: monthlyConsumptionRows?.donation || donationRows, startRow: 478, endRow: 586, averageMonths: 8 },
-        { rows: monthlyConsumptionRows?.mhmap || mhmapRows, startRow: 589, endRow: 1087, averageMonths: 8 },
+        { rows: monthlyConsumptionRows?.regular || regularRows, startRow: 4, endRow: 1060, averageMonths: 9 },
+        { rows: monthlyConsumptionRows?.donation || donationRows, startRow: 1063, endRow: 2119, averageMonths: 8 },
+        { rows: monthlyConsumptionRows?.mhmap || mhmapRows, startRow: 2122, endRow: 3178, averageMonths: 8 },
       ],
       map: (item, row) => monthlyCellValues(item, row, stockMonth),
     },
@@ -705,6 +710,7 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
     if (sheet.rpciGroups) {
       const updates = new Map()
       for (const group of sheet.rpciGroups) {
+        xml = hideUnusedReportRows(xml, group.startRow, group.endRow, group.rows.length)
         for (let row = group.startRow; row <= group.endRow; row += 1) {
           const item = group.rows[row - group.startRow]
           const values = rpciCellValues(item)

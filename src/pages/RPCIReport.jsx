@@ -101,7 +101,7 @@ function RpciTable({ rows }) {
       </thead>
       <tbody>
         {rows.map((item, index) => {
-          const balance = Number(item.ending ?? item.beginning) || 0;
+          const balance = Number(item.monthly) || 0;
           return (
             <tr key={`${item.no}-${item.name}`}>
               <td>{index + 1}</td>

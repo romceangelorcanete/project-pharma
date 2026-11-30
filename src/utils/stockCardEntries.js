@@ -63,3 +63,22 @@ export function reconcileStockCardEntries(item, stockMonth) {
   return [...preservedEntries, ...newReceipts, ...newIssues]
     .filter((entry) => entry.date || entry.reference || entry.office || entry.days || Number(entry.receipt) || Number(entry.issue))
 }
+
+export function timestampChangedDailyIssues(entries, previousDaily, nextDaily, stockMonth) {
+  const days = new Set([...Object.keys(previousDaily || {}), ...Object.keys(nextDaily || {})]);
+  const changedDays = new Set([...days].filter((day) =>
+    (Number(previousDaily?.[day]) || 0) !== (Number(nextDaily?.[day]) || 0),
+  ).map((day) => Number(day)));
+  if (!changedDays.size) return entries;
+
+  const createdAt = new Date().toISOString();
+  return entries.map((entry) => {
+    const day = Number(String(entry.date || "").slice(-2));
+    if (
+      Number(entry.issue) > 0 &&
+      String(entry.date || "").startsWith(`${stockMonth}-`) &&
+      changedDays.has(day)
+    ) return { ...entry, createdAt };
+    return entry;
+  });
+}

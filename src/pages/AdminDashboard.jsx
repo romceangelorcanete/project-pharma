@@ -241,7 +241,7 @@ function getLowStockItems(section, rows) {
   });
 }
 
-const sampleActivity = [
+const _sampleActivity = [
   {
     action: "Stock received",
     item: "Paracetamol 500 mg",
@@ -424,7 +424,7 @@ export default function AdminDashboard({
         if (active) setTeamUsers(result.users || []);
       })
       .catch(() => {
-        if (active) setTeamUsers([]);
+        if (active) setTeamUsers(null);
       });
     return () => { active = false; };
   }, []);

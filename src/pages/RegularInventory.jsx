@@ -8,9 +8,10 @@ import useInventoryRows, {
   persistInventoryRows,
 } from "../hooks/useInventoryRows.js";
 import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
-import { reconcileStockCardEntries } from "../utils/stockCardEntries.js";
+import { reconcileStockCardEntries, timestampChangedDailyIssues } from "../utils/stockCardEntries.js";
 import { getRegularDropdownOptions } from "./regularDropdownOptions.js";
 import "./RegularInventory.css";
+
 export const sampleRegularRows = [
   {
     no: 1,
@@ -289,11 +290,12 @@ export default function RegularInventory({
     return () => registerStockCardReturnUpdater(null);
   }, [
     registerStockCardReturnUpdater,
+    setRows,
+    draftStorageKey,
     itemForm,
     editingItemNo,
     rows,
     stockMonth,
-    weeklyRanges,
     daysInMonth,
   ]);
   const [year, monthNumber] = stockMonth.split("-").map(Number);
@@ -480,8 +482,13 @@ export default function RegularInventory({
           ]),
         ),
       },
-      stockCardEntries: reconcileStockCardEntries(
-        { ...itemForm, beginning, deliveries, daily: itemForm.daily },
+      stockCardEntries: timestampChangedDailyIssues(
+        reconcileStockCardEntries(
+          { ...itemForm, beginning, deliveries, daily: itemForm.daily },
+          stockMonth,
+        ),
+        rows.find((item) => item.no === editingItemNo)?.daily,
+        itemForm.daily,
         stockMonth,
       ),
       ending: calculatedTotals.ending,

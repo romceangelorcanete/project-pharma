@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { isCarryForwardPeriod } from "../hooks/useInventoryRows.js";
 import "./StockCardView.css";
 
@@ -194,7 +194,6 @@ export default function StockCardView({
   preparedBy = "",
   preparedByPosition = "",
 }) {
-  const [year, month] = stockMonth.split("-").map(Number);
   const useSelectedMonth = ["regular", "donation", "mhmap"].includes(
     returnSection,
   );
@@ -259,7 +258,7 @@ export default function StockCardView({
     }
   }, [draftStorageKey, item.name, rows, beginningBalance, isDirty]);
 
-  function getUpdatedItem() {
+  const getUpdatedItem = useCallback(() => {
     const entries = rows
       .filter((row) => hasEntry(row))
       .map((row) => ({
@@ -294,22 +293,22 @@ export default function StockCardView({
       daily,
       stockCardEntries: entries,
     };
-  }
+  }, [rows, stockMonth, useSelectedMonth, item, beginningBalance]);
 
-  function clearDraft() {
+  const clearDraft = useCallback(() => {
     try {
       window.sessionStorage.removeItem(draftStorageKey);
     } catch {
       /* Ignore unavailable storage. */
     }
     setIsDirty(false);
-  }
+  }, [draftStorageKey]);
 
   useEffect(() => {
     if (!registerStockCardActions) return undefined;
     registerStockCardActions({ isDirty, getUpdatedItem, clearDraft });
     return () => registerStockCardActions(null);
-  }, [registerStockCardActions, isDirty, rows, beginningBalance]);
+  }, [registerStockCardActions, isDirty, getUpdatedItem, clearDraft]);
 
   function updateCell(index, key, value) {
     setIsDirty(true);
@@ -322,7 +321,7 @@ export default function StockCardView({
                 row.date || value !== ""
                   ? row.date || todayISO(stockMonth, useSelectedMonth)
                   : "",
-              createdAt: row.createdAt || new Date().toISOString(),
+              createdAt: new Date().toISOString(),
               [key]: value,
             }
           : row,

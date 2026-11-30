@@ -405,8 +405,12 @@ Stock movements and dashboard activity - November 29, 2026
 - Renamed the Settings submenu entry for user administration to Team Access, linked to the existing User Management page.
 - Made the Overview Team Access summary load active account and role counts, linked its action to the Team Access screen, and renamed the account page heading.
 - Added a full-width “No Record” empty state to the shared inventory table used by Regular, Donation, and MHMAP when a section has no items.
+- Refresh Stock Card entry timestamps whenever an existing receipt or issuance is edited, so Overview Recent Activity reflects the edit time.
+- Refresh Recent Activity timestamps when daily consumption changes through the Regular, Donation, or MHMAP Edit item form.
 - Added M/I/R/R and U/D submenu initials so Reports and Settings entries remain visible and identifiable in the collapsed sidebar.
 - Updated Inventory Report stock-status thresholds: 0 or below is Out of Stock, 1–99 is Critical Stock, and 100 or more is In Stock.
 - Added a Stock Movements shortcut from Overview's Recent activity and a Print graph action.
 - Kept sample movement and inventory data in browser local storage; this sample mode is not connected to the database.
+- Split MHMAP into its own inventory page implementation instead of rendering the Donation inventory component; MHMAP continues to use its own `mhmap` storage section and movement records.
+- Updated the Excel exporter for the expanded November 2026 template: aligned the 1,057-row Regular, Donation, and MHMAP sections across Inventory Report, Monthly Consumption, and RCPI sheets; moved signature fields to their new cells; and hid unused RCPI rows. RCPI Balance Per Card and On Hand Per Count now use Monthly Consumption.
 

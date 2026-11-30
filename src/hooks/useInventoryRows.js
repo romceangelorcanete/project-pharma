@@ -112,12 +112,6 @@ function deduplicateProducts(rows, preferredRows) {
   return output
 }
 
-function carryNewItemsForward(previousRows, currentRows) {
-  const currentKeys = new Set(currentRows.map(productKey))
-  const newlyCarried = carryForward(previousRows).filter((item) => !currentKeys.has(productKey(item)))
-  return [...currentRows, ...newlyCarried]
-}
-
 function inventoryItemMetadata(section, item) {
   const fields = section === 'regular'
     ? ['name', 'unit', 'price', 'dpri', 'category', 'other', 'expiry', 'lot']
