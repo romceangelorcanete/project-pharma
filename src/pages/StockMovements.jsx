@@ -103,6 +103,7 @@ function updateItemWithMovement(item, period, transaction) {
       date: entry.date,
       qty: Number(entry.receipt) || 0,
       vendor: entry.reference || "",
+      createdAt: entry.createdAt || "",
     }));
   const daily = stockCardEntries.reduce((byDay, entry) => {
     if (Number(entry.issue) > 0) {

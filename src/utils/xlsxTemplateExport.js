@@ -772,7 +772,21 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
         inventoryReportCellValues(item, index + group.startRow).forEach(([reference, value]) => cellUpdates.set(reference, value))
       })
     })
-    xml = applyCellUpdates(xml, cellUpdates)
+    if (sheet.reportGroups) {
+      // The item and delivery fields can have stale links after rows are
+      // inserted, so write those directly. Keep the template's shared formulas
+      // in the balance, consumption, weekly, and status columns intact.
+      const directReportUpdates = new Map()
+      const calculatedReportUpdates = new Map()
+      cellUpdates.forEach((value, reference) => {
+        if (/^(?:[A-F]|P)\d+$/.test(reference)) directReportUpdates.set(reference, value)
+        else calculatedReportUpdates.set(reference, value)
+      })
+      xml = applyCellUpdates(xml, directReportUpdates, true)
+      xml = applyCellUpdates(xml, calculatedReportUpdates)
+    } else {
+      xml = applyCellUpdates(xml, cellUpdates)
+    }
     if (sheet.inventoryHelperRows) {
       const helperUpdates = new Map()
       sheet.inventoryHelperRows.forEach((item, index) => {

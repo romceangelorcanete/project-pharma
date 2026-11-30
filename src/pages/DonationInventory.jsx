@@ -84,7 +84,12 @@ const todayDateInput = () => {
   const today = new Date();
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 };
-const blankDelivery = () => ({ date: todayDateInput(), qty: "", vendor: "" });
+const blankDelivery = () => ({
+  date: todayDateInput(),
+  qty: "",
+  vendor: "",
+  createdAt: "",
+});
 const blankForm = () => ({
   name: "",
   unit: "",
@@ -196,6 +201,7 @@ export default function DonationInventory({
         date: dateToInput(delivery.date),
         qty: Number(delivery.qty) || 0,
         vendor: delivery.vendor || "",
+        createdAt: delivery.createdAt || "",
       }));
       const deliveries = formDeliveries.map((delivery) => ({
         ...delivery,
@@ -319,6 +325,7 @@ export default function DonationInventory({
             date: dateToInput(delivery.date || ""),
             qty: delivery.qty ?? "",
             vendor: delivery.vendor || "",
+          createdAt: delivery.createdAt || "",
           }))
         : [blankDelivery()],
       daily: { ...(item.daily || {}) },
@@ -356,6 +363,7 @@ export default function DonationInventory({
         date: dateToStockValue(delivery.date),
         qty: Number(delivery.qty) || 0,
         vendor: delivery.vendor.trim(),
+        createdAt: delivery.createdAt || new Date().toISOString(),
       }));
     const daily = Object.fromEntries(
       Object.entries(itemForm.daily).map(([day, amount]) => [
@@ -429,7 +437,13 @@ export default function DonationInventory({
     setItemForm((current) => ({
       ...current,
       deliveries: current.deliveries.map((delivery, rowIndex) =>
-        rowIndex === index ? { ...delivery, [key]: value } : delivery,
+        rowIndex === index
+          ? {
+              ...delivery,
+              [key]: value,
+              createdAt: delivery.createdAt || new Date().toISOString(),
+            }
+          : delivery,
       ),
     }));
   }
