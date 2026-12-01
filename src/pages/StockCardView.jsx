@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { isCarryForwardPeriod } from "../hooks/useInventoryRows.js";
+import { requestJson } from "../services/api.js";
+import { mapRegularDatabaseRows } from "./RegularInventory.jsx";
 import "./StockCardView.css";
 
 function toISODate(value = "") {
@@ -130,6 +132,19 @@ function todayISO(stockMonth, useSelectedMonth = false) {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+function defaultEntryDate(stockMonth, useSelectedMonth = false) {
+  if (!useSelectedMonth) return todayISO(stockMonth);
+  const [year, month] = stockMonth.split("-").map(Number);
+  const now = new Date();
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  if (stockMonth === currentMonth) return todayISO(stockMonth, true);
+  if (stockMonth < currentMonth) {
+    const lastDay = new Date(year, month, 0).getDate();
+    return `${stockMonth}-${String(lastDay).padStart(2, "0")}`;
+  }
+  return `${stockMonth}-01`;
+}
+
 function getInitialRows(item, stockMonth) {
   const [year, month] = stockMonth.split("-").map(Number);
   const rows = item.stockCardEntries?.length
@@ -185,6 +200,7 @@ function hasEntry(row) {
 }
 
 export default function StockCardView({
+  csrfToken,
   item,
   stockMonth,
   returnSection,
@@ -211,16 +227,22 @@ export default function StockCardView({
   const [rows, setRows] = useState(
     () => savedCardDraft?.rows || getInitialRows(item, stockMonth),
   );
+  const [savedItem, setSavedItem] = useState(item);
   const [beginningBalance, setBeginningBalance] = useState(
     () => Number(savedCardDraft?.beginningBalance ?? item.beginning) || 0,
   );
   const historicalPeriods = useMemo(
-    () => getSavedHistory(item, returnSection, stockMonth),
+    () =>
+      Array.isArray(item.stockCardHistory)
+        ? item.stockCardHistory
+        : getSavedHistory(item, returnSection, stockMonth),
     [item, returnSection, stockMonth],
   );
   const [isDirty, setIsDirty] = useState(() =>
     Boolean(savedCardDraft?.isDirty),
   );
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState("");
   const sheetRows = useMemo(
     () =>
       rows.reduce(
@@ -263,7 +285,7 @@ export default function StockCardView({
       .filter((row) => hasEntry(row))
       .map((row) => ({
         ...row,
-        date: row.date || todayISO(stockMonth, useSelectedMonth),
+        date: row.date || defaultEntryDate(stockMonth, useSelectedMonth),
       }))
       .sort((left, right) =>
         toISODate(left.date).localeCompare(toISODate(right.date)),
@@ -276,7 +298,7 @@ export default function StockCardView({
       .map((row) => ({
         date: row.date,
         qty: Number(row.receipt) || 0,
-        vendor: row.reference || "",
+        vendor: row.party || "",
         createdAt: row.createdAt || "",
       }));
     const daily = entries.reduce((result, row) => {
@@ -304,13 +326,71 @@ export default function StockCardView({
     setIsDirty(false);
   }, [draftStorageKey]);
 
+  const saveChanges = useCallback(async () => {
+    if (!item.itemId || !item.lotId) {
+      throw new Error("Save this item and lot to the database before editing its Stock Card.");
+    }
+    if (isSaving) throw new Error("The Stock Card is already being saved.");
+    setIsSaving(true);
+    setSaveMessage("");
+    try {
+      const updatedItem = getUpdatedItem();
+      await requestJson("/api/inventory/save-stock-card.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({
+          section: returnSection,
+          itemId: item.itemId,
+          lotId: item.lotId,
+          month: stockMonth,
+          beginningBalance,
+          knownMovementIds: rows
+            .map((row) => Number(row.movementId))
+            .filter((id) => Number.isInteger(id) && id > 0),
+          entries: updatedItem.stockCardEntries.map((row) => ({
+            movementId: row.movementId || null,
+            date: toISODate(row.date),
+            receipt: Number(row.receipt) || 0,
+            issue: Number(row.issue) || 0,
+            reference: row.reference || "",
+            party: row.party || "",
+            office: row.office || "",
+            remarks: row.remarks || "",
+            days: row.days || row.daysToConsume || "",
+          })),
+        }),
+      });
+      const refreshed = await requestJson(
+        `/api/inventory/index.php?section=${returnSection}&month=${encodeURIComponent(stockMonth)}`,
+      );
+      const freshItem = mapRegularDatabaseRows(refreshed.rows, stockMonth).find(
+        (row) => Number(row.lotId) === Number(item.lotId),
+      );
+      if (!freshItem) throw new Error("The saved item could not be reloaded from MySQL.");
+      setRows(getInitialRows(freshItem, stockMonth));
+      setSavedItem(freshItem);
+      setBeginningBalance(Number(freshItem.beginning) || 0);
+      setIsDirty(false);
+      clearDraft();
+      setSaveMessage("Stock Card saved to MySQL.");
+      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
+      return freshItem;
+    } finally {
+      setIsSaving(false);
+    }
+  }, [csrfToken, getUpdatedItem, returnSection, item.itemId, item.lotId, stockMonth, beginningBalance, rows, clearDraft, isSaving]);
+
   useEffect(() => {
     if (!registerStockCardActions) return undefined;
-    registerStockCardActions({ isDirty, getUpdatedItem, clearDraft });
+    registerStockCardActions({ isDirty, getUpdatedItem, clearDraft, saveChanges });
     return () => registerStockCardActions(null);
-  }, [registerStockCardActions, isDirty, getUpdatedItem, clearDraft]);
+  }, [registerStockCardActions, isDirty, getUpdatedItem, clearDraft, saveChanges]);
 
   function updateCell(index, key, value) {
+    setSaveMessage("");
     setIsDirty(true);
     setRows((current) => {
       const next = current.map((row, rowIndex) =>
@@ -319,7 +399,7 @@ export default function StockCardView({
               ...row,
               date:
                 row.date || value !== ""
-                  ? row.date || todayISO(stockMonth, useSelectedMonth)
+                  ? row.date || defaultEntryDate(stockMonth, useSelectedMonth)
                   : "",
               createdAt: new Date().toISOString(),
               [key]: value,
@@ -339,10 +419,13 @@ export default function StockCardView({
     });
   }
 
-  function returnToInventory() {
-    const updatedItem = getUpdatedItem();
-    clearDraft();
-    onBack(updatedItem);
+  async function returnToInventory() {
+    try {
+      const updatedItem = isDirty ? await saveChanges() : savedItem;
+      onBack(updatedItem);
+    } catch (cause) {
+      setSaveMessage(cause.message || "Could not save this Stock Card.");
+    }
   }
 
   return (
@@ -352,8 +435,23 @@ export default function StockCardView({
           className="stock-card-back-button"
           type="button"
           onClick={returnToInventory}
+          disabled={isSaving}
         >
           ← {backLabel}
+        </button>
+        <button
+          className="stock-card-save-button"
+          type="button"
+          onClick={async () => {
+            try {
+              await saveChanges();
+            } catch (cause) {
+              setSaveMessage(cause.message || "Could not save this Stock Card.");
+            }
+          }}
+          disabled={!isDirty || isSaving}
+        >
+          {isSaving ? "Saving…" : "Save changes"}
         </button>
         <button
           className="stock-card-print-button"
@@ -443,10 +541,14 @@ export default function StockCardView({
                           key={`${period}-${index}`}
                         >
                           <td>{displayDate(entry.date)}</td>
-                          <td>{entry.reference || ""}</td>
+                          <td>
+                            {Number(entry.receipt) > 0
+                              ? entry.party || entry.reference || ""
+                              : ""}
+                          </td>
                           <td>{receipt || ""}</td>
                           <td>{issue || ""}</td>
-                          <td>{entry.office || ""}</td>
+                          <td>{Number(entry.issue) > 0 ? entry.office || "" : ""}</td>
                           <td>
                             {hasEntry({ ...entry, receipt, issue })
                               ? balance
@@ -479,6 +581,7 @@ export default function StockCardView({
                       min="0"
                       value={beginningBalance}
                       onChange={(event) => {
+                        setSaveMessage("");
                         setBeginningBalance(Number(event.target.value) || 0);
                         setIsDirty(true);
                       }}
@@ -492,10 +595,14 @@ export default function StockCardView({
                   <td>{displayDate(row.date)}</td>
                   <td>
                     <input
-                      aria-label={`Row ${index + 1} reference`}
-                      value={row.reference ?? ""}
+                      aria-label={`Row ${index + 1} ${Number(row.receipt) > 0 ? "supplier" : "reference"}`}
+                      value={Number(row.receipt) > 0 ? row.party || row.reference || "" : Number(row.issue) > 0 ? "" : row.reference ?? ""}
                       onChange={(event) =>
-                        updateCell(index, "reference", event.target.value)
+                        updateCell(
+                          index,
+                          Number(row.receipt) > 0 ? "party" : "reference",
+                          event.target.value,
+                        )
                       }
                     />
                   </td>
@@ -524,7 +631,7 @@ export default function StockCardView({
                   <td>
                     <input
                       aria-label={`Row ${index + 1} office`}
-                      value={row.office ?? ""}
+                      value={Number(row.issue) > 0 ? row.office ?? "" : ""}
                       onChange={(event) =>
                         updateCell(index, "office", event.target.value)
                       }
@@ -546,6 +653,7 @@ export default function StockCardView({
           </table>
         </div>
         <footer className="stock-card-sheet-footer">
+          <span className="stock-card-save-status" role="status">{saveMessage}</span>
           <span className="stock-card-prepared-by">
             Prepared by: <strong>{preparedBy}</strong>
             {preparedByPosition && <b>{preparedByPosition}</b>}

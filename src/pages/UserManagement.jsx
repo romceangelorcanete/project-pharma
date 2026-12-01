@@ -23,6 +23,7 @@ export default function UserManagement({ csrfToken, onUserUpdated }) {
     isActive: true,
   });
   const [formError, setFormError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [savingUser, setSavingUser] = useState(false);
@@ -44,6 +45,7 @@ export default function UserManagement({ csrfToken, onUserUpdated }) {
   function openForm(user = null) {
     setEditingUser(user);
     setUserFormOpen(true);
+    setShowPassword(false);
     setForm(
       user
         ? {
@@ -374,9 +376,6 @@ export default function UserManagement({ csrfToken, onUserUpdated }) {
         <div
           className="user-modal-backdrop"
           role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeForm();
-          }}
         >
           <section
             className="user-modal"
@@ -437,22 +436,33 @@ export default function UserManagement({ csrfToken, onUserUpdated }) {
               </label>
               <label>
                 {editingUser ? "New password (optional)" : "Password"}
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={form.password}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      password: event.target.value,
-                    }))
-                  }
-                  placeholder={
-                    editingUser
-                      ? "Leave blank to keep current password"
-                      : "At least 8 characters"
-                  }
-                />
+                <div className="user-password-field">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    value={form.password}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        password: event.target.value,
+                      }))
+                    }
+                    placeholder={
+                      editingUser
+                        ? "Leave blank to keep current password"
+                        : "At least 8 characters"
+                    }
+                  />
+                  <button
+                    className="user-password-visibility"
+                    type="button"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((visible) => !visible)}
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
               </label>
               <label>
                 Role

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import UserManagement from "./UserManagement.jsx";
-import RegularInventory, { sampleRegularRows } from "./RegularInventory.jsx";
+import AccountSettings from "./AccountSettings.jsx";
+import RegularInventory, { mapRegularDatabaseRows, sampleRegularRows } from "./RegularInventory.jsx";
 import RegularDropdownOptions from "./RegularDropdownOptions.jsx";
 import StockCardView from "./StockCardView.jsx";
 import DonationInventory, { sampleDonationRows } from "./DonationInventory.jsx";
@@ -9,14 +10,9 @@ import MonthlyConsumption from "./MonthlyConsumption.jsx";
 import InventoryReport from "./InventoryReport.jsx";
 import RPCIReport from "./RPCIReport.jsx";
 import StockMovements from "./StockMovements.jsx";
+import MonthYearPicker from "../components/MonthYearPicker.jsx";
 import { requestJson } from "../services/api.js";
 import useInventoryRows from "../hooks/useInventoryRows.js";
-import {
-  buildStockCardMovements,
-  readSampleStockMovements,
-  sampleStockMovementsEvent,
-  synchronizeSampleStockMovements,
-} from "../utils/sampleStockMovements.js";
 const dashboardSectionKeys = [
   "overview",
   "regular",
@@ -28,6 +24,7 @@ const dashboardSectionKeys = [
   "inventory",
   "rpci-regular",
   "rpci-donation",
+  "account-settings",
   "user-management",
   "stock-movements",
 ];
@@ -138,9 +135,9 @@ function getSavedStockCard() {
     const item = saved ? JSON.parse(saved) : null;
     return item && typeof item === "object" && item.name
       ? item
-      : sampleRegularRows[0];
+      : null;
   } catch {
-    return sampleRegularRows[0];
+    return null;
   }
 }
 
@@ -155,12 +152,28 @@ function getSavedStockCardReturnSection() {
   }
 }
 
+function getCurrentStockMonth() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
 function getSavedStockMonth() {
   try {
+    const currentMonth = getCurrentStockMonth();
+    const previousCalendarMonth = window.sessionStorage.getItem(
+      "pharma-calendar-month",
+    );
+    if (previousCalendarMonth !== currentMonth) {
+      window.sessionStorage.setItem("pharma-calendar-month", currentMonth);
+      window.sessionStorage.setItem("pharma-stock-month", currentMonth);
+      return currentMonth;
+    }
     const saved = window.sessionStorage.getItem("pharma-stock-month");
-    return /^\d{4}-(0[1-9]|1[0-2])$/.test(saved || "") ? saved : "2026-11";
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(saved || "")
+      ? saved
+      : currentMonth;
   } catch {
-    return "2026-11";
+    return getCurrentStockMonth();
   }
 }
 
@@ -306,10 +319,20 @@ export default function AdminDashboard({
   onLogout,
   submitting,
 }) {
+  const isAdminUser = (user?.roles || []).includes("admin");
+  const accountRoleTitle = isAdminUser ? "Administrator" : "Pharmacist";
   const [stockMenuOpen, setStockMenuOpen] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(getInitialSidebarOpen);
   const sidebarIdleTimer = useRef(null);
-  const [activeSection, setActiveSection] = useState(getSavedDashboardSection);
+  const [activeSection, setActiveSection] = useState(() => {
+    const savedSection = getSavedDashboardSection();
+    if (
+      !isAdminUser &&
+      ["user-management", "regular-options"].includes(savedSection)
+    ) return "overview";
+    if (savedSection === "stock-cards" && !getSavedStockCard()) return "overview";
+    return savedSection;
+  });
   const [reportsMenuOpen, setReportsMenuOpen] = useState(() =>
     [
       "monthly-consumption",
@@ -319,7 +342,7 @@ export default function AdminDashboard({
     ].includes(activeSection),
   );
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(() =>
-    ["user-management", "regular-options"].includes(activeSection),
+    ["account-settings", "user-management", "regular-options"].includes(activeSection),
   );
   const [selectedStockCard, setSelectedStockCard] = useState(getSavedStockCard);
   const [stockCardReturnSection, setStockCardReturnSection] = useState(
@@ -336,24 +359,46 @@ export default function AdminDashboard({
     stockCardActions.current = actions;
   }, []);
   const [stockMonth, setStockMonth] = useState(getSavedStockMonth);
-  const [overviewRegularRows] = useInventoryRows(
+
+  useEffect(() => {
+    const syncCalendarMonth = () => {
+      const currentMonth = getCurrentStockMonth();
+      try {
+        const previousCalendarMonth = window.sessionStorage.getItem(
+          "pharma-calendar-month",
+        );
+        if (previousCalendarMonth === currentMonth) return;
+        window.sessionStorage.setItem("pharma-calendar-month", currentMonth);
+        window.sessionStorage.setItem("pharma-stock-month", currentMonth);
+      } catch {
+        // Keep the visible month in sync if session storage is unavailable.
+      }
+      setStockMonth(currentMonth);
+    };
+    const timer = window.setInterval(syncCalendarMonth, 60_000);
+    window.addEventListener("focus", syncCalendarMonth);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", syncCalendarMonth);
+    };
+  }, []);
+  const [overviewRegularRows, setOverviewRegularRows] = useInventoryRows(
     "regular",
     sampleRegularRows,
     stockMonth,
   );
-  const [overviewDonationRows] = useInventoryRows(
+  const [overviewDonationRows, setOverviewDonationRows] = useInventoryRows(
     "donation",
     sampleDonationRows,
     stockMonth,
   );
-  const [overviewMhmapRows] = useInventoryRows(
+  const [overviewMhmapRows, setOverviewMhmapRows] = useInventoryRows(
     "mhmap",
     sampleMhmapRows,
     stockMonth,
   );
-  const [overviewMovements, setOverviewMovements] = useState(
-    readSampleStockMovements,
-  );
+  const [overviewMovements, setOverviewMovements] = useState([]);
+  const [databaseStatus, setDatabaseStatus] = useState("checking");
   const [teamUsers, setTeamUsers] = useState(null);
   const [showExpiringSoon, setShowExpiringSoon] = useState(false);
   const [showLowStock, setShowLowStock] = useState(false);
@@ -404,20 +449,55 @@ export default function AdminDashboard({
     stockMonthNumber - 1,
     1,
   ).toLocaleDateString("en-US", { month: "long", year: "numeric" });
-  const cardMovements = useMemo(
-    () => [
-      ...buildStockCardMovements("regular", overviewRegularRows, stockMonth),
-      ...buildStockCardMovements("donation", overviewDonationRows, stockMonth),
-      ...buildStockCardMovements("mhmap", overviewMhmapRows, stockMonth),
-    ],
-    [overviewRegularRows, overviewDonationRows, overviewMhmapRows, stockMonth],
-  );
   useEffect(() => {
-    setOverviewMovements(
-      synchronizeSampleStockMovements(cardMovements, stockMonth),
-    );
-  }, [cardMovements, stockMonth]);
+    let active = true;
+    const sections = ["regular", "donation", "mhmap"];
+    const refreshOverview = () => {
+      Promise.all([
+        ...sections.map((section) => requestJson(
+          `/api/inventory/index.php?section=${section}&month=${encodeURIComponent(stockMonth)}`,
+        )),
+        ...sections.map((section) => requestJson(
+          `/api/inventory/movements.php?section=${section}&month=${encodeURIComponent(stockMonth)}`,
+        )),
+      ])
+        .then((results) => {
+          if (!active) return;
+          const inventoryResults = results.slice(0, sections.length);
+          setOverviewRegularRows(mapRegularDatabaseRows(inventoryResults[0].rows, stockMonth));
+          setOverviewDonationRows(mapRegularDatabaseRows(inventoryResults[1].rows, stockMonth));
+          setOverviewMhmapRows(mapRegularDatabaseRows(inventoryResults[2].rows, stockMonth));
+          setOverviewMovements(results.slice(sections.length).flatMap((result) => result.rows));
+        })
+        .catch(() => {});
+    };
+    refreshOverview();
+    window.addEventListener("inventory:data-changed", refreshOverview);
+    const timer = activeSection === "overview"
+      ? window.setInterval(refreshOverview, 15000)
+      : null;
+    return () => {
+      active = false;
+      window.removeEventListener("inventory:data-changed", refreshOverview);
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [activeSection, stockMonth, setOverviewRegularRows, setOverviewDonationRows, setOverviewMhmapRows]);
   useEffect(() => {
+    let active = true;
+    const checkDatabase = () => {
+      requestJson("/api/inventory/status.php")
+        .then(() => { if (active) setDatabaseStatus("connected"); })
+        .catch(() => { if (active) setDatabaseStatus("disconnected"); });
+    };
+    checkDatabase();
+    const timer = window.setInterval(checkDatabase, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+  useEffect(() => {
+    if (!isAdminUser) return undefined;
     let active = true;
     requestJson("/api/users/index.php")
       .then((result) => {
@@ -427,16 +507,7 @@ export default function AdminDashboard({
         if (active) setTeamUsers(null);
       });
     return () => { active = false; };
-  }, []);
-  useEffect(() => {
-    const refresh = () => setOverviewMovements(readSampleStockMovements());
-    window.addEventListener(sampleStockMovementsEvent, refresh);
-    window.addEventListener("storage", refresh);
-    return () => {
-      window.removeEventListener(sampleStockMovementsEvent, refresh);
-      window.removeEventListener("storage", refresh);
-    };
-  }, []);
+  }, [isAdminUser]);
   const currentMonthMovements = overviewMovements.filter((movement) =>
     movement.date?.startsWith(`${stockMonth}-`),
   );
@@ -451,12 +522,10 @@ export default function AdminDashboard({
     )
     .slice(0, 8);
   const monthEndDay = new Date(stockYear, stockMonthNumber, 0).getDate();
-  const chartEndDay =
-    stockMonth ===
-    `${clockNow.getFullYear()}-${String(clockNow.getMonth() + 1).padStart(2, "0")}`
-      ? Math.min(clockNow.getDate(), monthEndDay)
-      : monthEndDay;
-  const chartDayCount = Math.min(7, chartEndDay);
+  // Show all days in the selected month, including future-dated movements
+  // entered in advance, so the chart agrees with Transaction History.
+  const chartEndDay = monthEndDay;
+  const chartDayCount = chartEndDay;
   const chartDays = Array.from({ length: chartDayCount }, (_, index) => {
     const date = new Date(
       stockYear,
@@ -468,7 +537,7 @@ export default function AdminDashboard({
       (movement) => movement.date === key,
     );
     return {
-      d: date.toLocaleDateString("en-US", { weekday: "short" }),
+      d: date.getDate(),
       received: dayMovements
         .filter((movement) => movement.type === "in")
         .reduce((sum, movement) => sum + (Number(movement.quantity) || 0), 0),
@@ -522,6 +591,12 @@ export default function AdminDashboard({
   }, [sidebarOpen]);
 
   function navigateImmediately(section) {
+    if (
+      !isAdminUser &&
+      ["user-management", "regular-options"].includes(section)
+    ) {
+      section = "overview";
+    }
     setActiveSection(section);
     const route = section === "overview" ? "/dashboard" : `/${section}`;
     window.history.pushState({ section }, "", route);
@@ -529,6 +604,11 @@ export default function AdminDashboard({
   }
 
   function navigateToSection(section) {
+    if (
+      !isAdminUser &&
+      ["user-management", "regular-options"].includes(section)
+    )
+      return;
     if (section === activeSection) return;
     if (activeSection === "stock-cards" && stockCardActions.current?.isDirty) {
       setPendingStockCardSection(section);
@@ -538,11 +618,16 @@ export default function AdminDashboard({
     navigateImmediately(section);
   }
 
-  function answerStockCardSavePrompt(saveChanges) {
+  async function answerStockCardSavePrompt(saveChanges) {
     const actions = stockCardActions.current;
     if (saveChanges) {
-      const updatedItem = actions?.getUpdatedItem();
-      if (updatedItem) stockCardReturnUpdater.current?.(updatedItem);
+      try {
+        const updatedItem = await actions?.saveChanges?.();
+        if (updatedItem) stockCardReturnUpdater.current?.(updatedItem);
+      } catch (cause) {
+        window.alert(cause.message || "Could not save the Stock Card.");
+        return;
+      }
     }
     actions?.clearDraft();
     stockCardActions.current = null;
@@ -553,12 +638,13 @@ export default function AdminDashboard({
   }
 
   function openStockCard(
-    item = sampleRegularRows[0],
+    item = null,
     month = stockMonth,
     returnSection = "regular",
     updateDraft = null,
   ) {
-    setSelectedStockCard(item || sampleRegularRows[0]);
+    if (!item) return;
+    setSelectedStockCard(item);
     setStockCardReturnSection(returnSection);
     stockCardReturnUpdater.current =
       stockCardReturnUpdater.current || updateDraft;
@@ -584,15 +670,21 @@ export default function AdminDashboard({
     }
 
     function handlePopState(event) {
-      const section = dashboardSectionKeys.includes(event.state?.section)
+      let section = dashboardSectionKeys.includes(event.state?.section)
         ? event.state.section
         : getSavedDashboardSection();
+      if (
+        !isAdminUser &&
+        ["user-management", "regular-options"].includes(section)
+      ) {
+        section = "overview";
+      }
       setActiveSection(section);
     }
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [activeSection]);
+  }, [activeSection, isAdminUser]);
 
   useEffect(() => {
     try {
@@ -661,7 +753,10 @@ export default function AdminDashboard({
           </button>
         </div>
         <p className="sidebar-caption">WORKSPACE</p>
-        <nav className="sidebar-nav" aria-label="Admin navigation">
+        <nav
+          className="sidebar-nav"
+          aria-label={isAdminUser ? "Admin navigation" : "Pharmacist navigation"}
+        >
           <button
             className={`sidebar-link ${activeSection === "overview" ? "active" : ""}`}
             title="Overview"
@@ -815,25 +910,38 @@ export default function AdminDashboard({
             {settingsMenuOpen && (
               <div className="sidebar-submenu">
                 <button
-                  className={`sidebar-sublink ${activeSection === "user-management" ? "active" : ""}`}
-                  title="Team Access"
+                  className={`sidebar-sublink ${activeSection === "account-settings" ? "active" : ""}`}
+                  title="Account Settings"
                   type="button"
-                  onClick={() => navigateToSection("user-management")}
+                  onClick={() => navigateToSection("account-settings")}
                 >
-                  <span className="sidebar-submenu-icon">T</span>
-                  <span className="sidebar-sublink-label">User Management</span>
+                  <span className="sidebar-submenu-icon">A</span>
+                  <span className="sidebar-sublink-label">Account Settings</span>
                 </button>
-                <button
-                  className={`sidebar-sublink ${activeSection === "regular-options" ? "active" : ""}`}
-                  title="Dropdown Settings"
-                  type="button"
-                  onClick={() => navigateToSection("regular-options")}
-                >
-                  <span className="sidebar-submenu-icon">D</span>
-                  <span className="sidebar-sublink-label">
-                    Dropdown Settings
-                  </span>
-                </button>
+                {isAdminUser && (
+                  <>
+                    <button
+                      className={`sidebar-sublink ${activeSection === "user-management" ? "active" : ""}`}
+                      title="Team Access"
+                      type="button"
+                      onClick={() => navigateToSection("user-management")}
+                    >
+                      <span className="sidebar-submenu-icon">T</span>
+                      <span className="sidebar-sublink-label">User Management</span>
+                    </button>
+                    <button
+                      className={`sidebar-sublink ${activeSection === "regular-options" ? "active" : ""}`}
+                      title="Dropdown Settings"
+                      type="button"
+                      onClick={() => navigateToSection("regular-options")}
+                    >
+                      <span className="sidebar-submenu-icon">D</span>
+                      <span className="sidebar-sublink-label">
+                        Dropdown Settings
+                      </span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -844,7 +952,7 @@ export default function AdminDashboard({
           </div>
           <div className="sidebar-user-info">
             <strong>{user.fullName}</strong>
-            <span>Administrator</span>
+            <span>{accountRoleTitle}</span>
           </div>
         </div>
       </aside>
@@ -856,8 +964,12 @@ export default function AdminDashboard({
         <header className="dashboard-header dashboard-header--actions-only">
           <div className="dashboard-header-actions">
             <time className="dashboard-live-clock">{liveClockLabel}</time>
-            <span className="sample-indicator">
-              <i /> Sample data
+            <span className={`sample-indicator database-status-${databaseStatus}`} role="status">
+              <i /> {databaseStatus === "connected"
+                ? "Live database connected"
+                : databaseStatus === "checking"
+                  ? "Checking database"
+                  : "Database unavailable"}
             </span>
             <button
               className="text-button"
@@ -877,7 +989,9 @@ export default function AdminDashboard({
                 <h2>Good day, {user.fullName?.split(" ")[0] || "Admin"}</h2>
                 <p>Here’s what’s happening with your pharmacy today.</p>
               </div>
-              <span className="dashboard-date">JVGH PHARMACY · ADMIN</span>
+              <span className="dashboard-date">
+                JVGH PHARMACY · {isAdminUser ? "ADMIN" : "PHARMACIST"}
+              </span>
             </div>
 
             <section
@@ -1032,15 +1146,19 @@ export default function AdminDashboard({
                 <div className="card-heading">
                   <div>
                     <h2>Stock Movements</h2>
+                    <span className="movement-card-period">Daily quantities for {stockMonthLabel}</span>
                     <p>Daily quantities · last 7 days of {stockMonthLabel}</p>
                   </div>
-                  <button
-                    className="overview-chart-print"
-                    type="button"
-                    onClick={() => window.print()}
-                  >
-                    Print graph
-                  </button>
+                  <div className="overview-chart-actions">
+                    <MonthYearPicker value={stockMonth} onChange={setStockMonth} />
+                    <button
+                      className="overview-chart-print"
+                      type="button"
+                      onClick={() => window.print()}
+                    >
+                      Print graph
+                    </button>
+                  </div>
                 </div>
                 <div className="chart-total">
                   <strong>{chartMovementTotal.toLocaleString("en-US")}</strong>
@@ -1048,7 +1166,7 @@ export default function AdminDashboard({
                 </div>
                 <div
                   className="chart-movement-totals"
-                  aria-label={`Last 7 days: Stock In ${chartStockInTotal} units, Stock Out ${chartStockOutTotal} units`}
+                  aria-label={`${stockMonthLabel}: Stock In ${chartStockInTotal} units, Stock Out ${chartStockOutTotal} units`}
                 >
                   <span>
                     <i className="legend-in" />
@@ -1067,14 +1185,11 @@ export default function AdminDashboard({
                   className="movement-chart"
                   viewBox="0 0 760 270"
                   role="img"
-                  aria-label={`Stock In and Stock Out quantities by day for the last seven days of ${stockMonthLabel}`}
+                  aria-label={`Stock In and Stock Out quantities by day for ${stockMonthLabel}`}
                 >
                   {[0, 1, 2, 3, 4, 5].map((tick) => {
                     const y = 18 + tick * 40;
-                    const value =
-                      chartAxisMax === 0
-                        ? 0
-                        : Math.round((chartAxisMax * (5 - tick)) / 5);
+                    const value = (chartAxisMax * (5 - tick)) / 5;
                     return (
                       <g key={tick}>
                         <line
@@ -1092,7 +1207,7 @@ export default function AdminDashboard({
                           fill="#738078"
                           fontSize="12"
                         >
-                          {value.toLocaleString("en-US")}
+                          {value.toLocaleString("en-US", { maximumFractionDigits: 1 })}
                         </text>
                       </g>
                     );
@@ -1104,32 +1219,33 @@ export default function AdminDashboard({
                     const issuedHeight = day.issued
                       ? Math.max(2, (day.issued / chartAxisMax) * 200)
                       : 0;
-                    const x =
-                      58 + ((index + 0.5) * 690) / chartDays.length - 20;
+                    const centerX =
+                      58 + ((index + 0.5) * 690) / chartDays.length;
                     return (
                       <g key={`${day.d}-${index}`}>
+                        <title>{`${stockMonthLabel} ${day.d}: Stock In ${day.received}, Stock Out ${day.issued}`}</title>
                         <rect
-                          x={x - 8}
+                          x={centerX - 6}
                           y={218 - receivedHeight}
-                          width="18"
+                          width="5"
                           height={receivedHeight}
                           rx="1"
                           fill="#4298ae"
                         />
                         <rect
-                          x={x + 12}
+                          x={centerX + 1}
                           y={218 - issuedHeight}
-                          width="18"
+                          width="5"
                           height={issuedHeight}
                           rx="1"
                           fill="#8fc5a0"
                         />
                         <text
-                          x={x + 20}
+                          x={centerX}
                           y="247"
                           textAnchor="middle"
                           fill="#738078"
-                          fontSize="12"
+                          fontSize="8"
                         >
                           {day.d}
                         </text>
@@ -1198,7 +1314,7 @@ export default function AdminDashboard({
                 </div>
               </section>
 
-              <section className="dashboard-card team-card" id="team">
+              {isAdminUser && <section className="dashboard-card team-card" id="team">
                 <div className="card-heading">
                   <div>
                     <h2>Team Access</h2>
@@ -1221,7 +1337,7 @@ export default function AdminDashboard({
                 <button className="team-link" type="button" onClick={() => navigateToSection("user-management")}>
                   Manage Team Access <span>→</span>
                 </button>
-              </section>
+              </section>}
             </div>
             <footer className="dashboard-footer">
               Dashboard preview · All inventory and activity figures shown are
@@ -1240,6 +1356,7 @@ export default function AdminDashboard({
           >
             <RegularInventory
               key={stockMonth}
+              csrfToken={csrfToken}
               preparedBy={preparedByName}
               preparedByPosition={preparedByPosition}
               stockMonth={stockMonth}
@@ -1250,9 +1367,10 @@ export default function AdminDashboard({
           </div>
         )}
 
-        {activeSection === "stock-cards" && (
+        {activeSection === "stock-cards" && selectedStockCard && (
           <StockCardView
             key={`${stockCardReturnSection}-${selectedStockCard.no}-${stockMonth}`}
+            csrfToken={csrfToken}
             item={selectedStockCard}
             preparedBy={preparedByName}
             preparedByPosition={preparedByPosition}
@@ -1280,6 +1398,7 @@ export default function AdminDashboard({
           >
             <DonationInventory
               key={`${stockMonth}-donation`}
+              csrfToken={csrfToken}
               preparedBy={preparedByName}
               preparedByPosition={preparedByPosition}
               stockMonth={stockMonth}
@@ -1301,6 +1420,7 @@ export default function AdminDashboard({
           >
             <MhmapInventory
               key={`${stockMonth}-mhmap`}
+              csrfToken={csrfToken}
               preparedBy={preparedByName}
               preparedByPosition={preparedByPosition}
               stockMonth={stockMonth}
@@ -1316,9 +1436,18 @@ export default function AdminDashboard({
           <UserManagement csrfToken={csrfToken} onUserUpdated={onUserUpdated} />
         )}
 
+        {activeSection === "account-settings" && (
+          <AccountSettings
+            user={user}
+            csrfToken={csrfToken}
+            onUserUpdated={onUserUpdated}
+          />
+        )}
+
         {activeSection === "stock-movements" && (
           <StockMovements
             key={stockMonth}
+            csrfToken={csrfToken}
             stockMonth={stockMonth}
             onStockMonthChange={setStockMonth}
           />

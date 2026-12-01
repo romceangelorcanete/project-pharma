@@ -17,6 +17,8 @@
 .stock-movements-table th, .stock-movements-table td { padding: 10px 9px; border: 1px solid #dce5df; text-align: left; vertical-align: top; }
 .stock-movements-table th { background: #dceaf3; color: #24435c; font-size: 9px; font-weight: 750; text-transform: uppercase; }
 .stock-movements-table td { color: #405449; }
+.stock-movement-reverse-button { padding: 6px 9px; border: 1px solid #edc9c4; border-radius: 6px; background: #fff; color: #9b3c32; font: inherit; font-size: 9px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.stock-movement-reverse-button:hover { background: #fff4f2; border-color: #d99d95; }
 .stock-movement-badge { display: inline-flex; padding: 4px 7px; border-radius: 999px; font-size: 9px; font-weight: 700; white-space: nowrap; }
 .stock-movement-badge-in { background: #e7f4eb; color: #21603d; }
 .stock-movement-badge-out { background: #fff0ed; color: #a13f32; }

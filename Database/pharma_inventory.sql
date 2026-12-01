@@ -1,141 +1,242 @@
--- phpMyAdmin SQL Dump
--- version 5.2.3
--- https://www.phpmyadmin.net/
---
--- Host: 127.0.0.1
--- Generation Time: Nov 12, 2026 at 04:17 PM
--- Server version: 10.11.16-MariaDB
--- PHP Version: 8.5.12
+CREATE DATABASE IF NOT EXISTS pharma_inventory
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
 
-SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
-START TRANSACTION;
-SET time_zone = "+00:00";
+USE pharma_inventory;
 
+-- Authentication and account tables. Existing users are preserved by IF NOT EXISTS.
+CREATE TABLE IF NOT EXISTS roles (
+  role_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  role_name VARCHAR(50) NOT NULL,
+  PRIMARY KEY (role_id),
+  UNIQUE KEY uq_roles_role_name (role_name)
+) ENGINE=InnoDB;
 
-/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
-/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
-/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
-/*!40101 SET NAMES utf8mb4 */;
+CREATE TABLE IF NOT EXISTS users (
+  user_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  full_name VARCHAR(150) NOT NULL,
+  position_title VARCHAR(100) NOT NULL DEFAULT '',
+  username VARCHAR(80) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id),
+  UNIQUE KEY uq_users_username (username)
+) ENGINE=InnoDB;
 
---
--- Database: `pharma_inventory`
---
+CREATE TABLE IF NOT EXISTS user_roles (
+  user_id INT UNSIGNED NOT NULL,
+  role_id INT UNSIGNED NOT NULL,
+  PRIMARY KEY (user_id, role_id),
+  CONSTRAINT fk_user_roles_user FOREIGN KEY (user_id)
+    REFERENCES users (user_id) ON DELETE CASCADE,
+  CONSTRAINT fk_user_roles_role FOREIGN KEY (role_id)
+    REFERENCES roles (role_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
 
--- --------------------------------------------------------
+-- Inventory sections are lookup records, not medication or stock records.
+CREATE TABLE IF NOT EXISTS stock_types (
+  stock_type_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(50) NOT NULL,
+  PRIMARY KEY (stock_type_id),
+  UNIQUE KEY uq_stock_types_name (name)
+) ENGINE=InnoDB;
 
---
--- Table structure for table `roles`
---
+CREATE TABLE IF NOT EXISTS categories (
+  category_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  stock_type_id INT UNSIGNED NULL,
+  name VARCHAR(100) NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (category_id),
+  UNIQUE KEY uq_category_by_section (stock_type_id, name),
+  KEY idx_categories_active_order (stock_type_id, is_active, sort_order),
+  CONSTRAINT fk_categories_stock_type FOREIGN KEY (stock_type_id)
+    REFERENCES stock_types (stock_type_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_categories_created_by FOREIGN KEY (created_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
 
-CREATE TABLE `roles` (
-  `role_id` int(10) UNSIGNED NOT NULL,
-  `role_name` varchar(50) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS inventory_units (
+  unit_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  stock_type_id INT UNSIGNED NOT NULL,
+  unit_name VARCHAR(50) NOT NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (unit_id),
+  UNIQUE KEY uq_inventory_unit (stock_type_id, unit_name),
+  KEY idx_inventory_units_active_order (stock_type_id, is_active, sort_order),
+  CONSTRAINT fk_inventory_units_stock_type FOREIGN KEY (stock_type_id)
+    REFERENCES stock_types (stock_type_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_inventory_units_created_by FOREIGN KEY (created_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
 
---
--- Dumping data for table `roles`
---
+CREATE TABLE IF NOT EXISTS items (
+  item_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  stock_type_id INT UNSIGNED NOT NULL,
+  category_id INT UNSIGNED NULL,
+  item_name VARCHAR(255) NOT NULL,
+  stock_no VARCHAR(80) NULL,
+  unit_id INT UNSIGNED NULL,
+  unit_of_measure VARCHAR(50) NOT NULL DEFAULT '',
+  reorder_point DECIMAL(14,3) NOT NULL DEFAULT 0,
+  unit_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  dpri_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  other_category VARCHAR(100) NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_by INT UNSIGNED NULL,
+  updated_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (item_id),
+  UNIQUE KEY uq_item_stock_no_by_type (stock_type_id, stock_no),
+  KEY idx_items_section_name (stock_type_id, item_name),
+  KEY idx_items_category (category_id),
+  KEY idx_items_unit (unit_id),
+  CONSTRAINT fk_items_stock_type FOREIGN KEY (stock_type_id)
+    REFERENCES stock_types (stock_type_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_items_category FOREIGN KEY (category_id)
+    REFERENCES categories (category_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_items_unit FOREIGN KEY (unit_id)
+    REFERENCES inventory_units (unit_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_items_created_by FOREIGN KEY (created_by)
+    REFERENCES users (user_id) ON DELETE SET NULL,
+  CONSTRAINT fk_items_updated_by FOREIGN KEY (updated_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
 
-INSERT INTO `roles` (`role_id`, `role_name`) VALUES
-(1, 'admin'),
-(2, 'pharmacist');
+-- Each lot/expiry is stored separately so stock can be counted and traced by batch.
+CREATE TABLE IF NOT EXISTS item_lots (
+  lot_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  item_id INT UNSIGNED NOT NULL,
+  lot_number VARCHAR(100) NULL,
+  expiry_date DATE NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (lot_id),
+  UNIQUE KEY uq_item_lot_identity (lot_id, item_id),
+  KEY idx_item_lots_item_expiry (item_id, expiry_date),
+  KEY idx_item_lots_number (item_id, lot_number),
+  CONSTRAINT fk_item_lots_item FOREIGN KEY (item_id)
+    REFERENCES items (item_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_item_lots_created_by FOREIGN KEY (created_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
 
--- --------------------------------------------------------
+-- Opening stock snapshots; later balances are opening stock plus posted movements.
+CREATE TABLE IF NOT EXISTS monthly_balances (
+  lot_id INT UNSIGNED NOT NULL,
+  year SMALLINT UNSIGNED NOT NULL,
+  month TINYINT UNSIGNED NOT NULL,
+  beginning_balance DECIMAL(14,3) NOT NULL DEFAULT 0,
+  recorded_by INT UNSIGNED NULL,
+  recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (lot_id, year, month),
+  CONSTRAINT fk_monthly_balances_lot FOREIGN KEY (lot_id)
+    REFERENCES item_lots (lot_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_monthly_balances_user FOREIGN KEY (recorded_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
 
---
--- Table structure for table `users`
---
+-- This is the source of truth for stock in/out, stock cards, consumption, and activity.
+CREATE TABLE IF NOT EXISTS stock_movements (
+  movement_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  lot_id INT UNSIGNED NOT NULL,
+  movement_type ENUM('in', 'out', 'adjustment_in', 'adjustment_out') NOT NULL,
+  movement_date DATE NOT NULL,
+  quantity DECIMAL(14,3) NOT NULL,
+  counterparty VARCHAR(150) NULL,
+  reference VARCHAR(100) NULL,
+  remarks TEXT NULL,
+  days_to_consume VARCHAR(50) NULL,
+  recorded_by INT UNSIGNED NOT NULL,
+  reverses_movement_id BIGINT UNSIGNED NULL,
+  voided_at DATETIME NULL,
+  voided_by INT UNSIGNED NULL,
+  void_reason VARCHAR(255) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (movement_id),
+  KEY idx_movements_lot_date (lot_id, movement_date, movement_id),
+  KEY idx_movements_date_type (movement_date, movement_type),
+  KEY idx_movements_recorded_by (recorded_by),
+  KEY idx_movements_reversal (reverses_movement_id),
+  KEY idx_movements_voided_by (voided_by),
+  CONSTRAINT fk_movements_lot FOREIGN KEY (lot_id)
+    REFERENCES item_lots (lot_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_movements_recorded_by FOREIGN KEY (recorded_by)
+    REFERENCES users (user_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_movements_reverses FOREIGN KEY (reverses_movement_id)
+    REFERENCES stock_movements (movement_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_movements_voided_by FOREIGN KEY (voided_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
 
-CREATE TABLE `users` (
-  `user_id` int(10) UNSIGNED NOT NULL,
-  `full_name` varchar(150) NOT NULL,
-  `position_title` varchar(100) NOT NULL DEFAULT '',
-  `username` varchar(80) NOT NULL,
-  `password_hash` varchar(255) NOT NULL,
-  `is_active` tinyint(1) NOT NULL DEFAULT 1,
-  `created_at` timestamp NOT NULL DEFAULT current_timestamp()
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS physical_counts (
+  count_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  stock_type_id INT UNSIGNED NOT NULL,
+  count_date DATE NOT NULL,
+  accountable_officer VARCHAR(150) NULL,
+  status ENUM('draft', 'submitted', 'approved') NOT NULL DEFAULT 'draft',
+  counted_by INT UNSIGNED NOT NULL,
+  reviewed_by INT UNSIGNED NULL,
+  approved_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (count_id),
+  KEY idx_physical_counts_section_date (stock_type_id, count_date),
+  KEY idx_physical_counts_status (status),
+  CONSTRAINT fk_physical_counts_stock_type FOREIGN KEY (stock_type_id)
+    REFERENCES stock_types (stock_type_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_physical_counts_counted_by FOREIGN KEY (counted_by)
+    REFERENCES users (user_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_physical_counts_reviewed_by FOREIGN KEY (reviewed_by)
+    REFERENCES users (user_id) ON DELETE SET NULL,
+  CONSTRAINT fk_physical_counts_approved_by FOREIGN KEY (approved_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
 
---
--- Dumping data for table `users`
---
+CREATE TABLE IF NOT EXISTS physical_count_items (
+  count_item_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  count_id BIGINT UNSIGNED NOT NULL,
+  lot_id INT UNSIGNED NOT NULL,
+  balance_per_card DECIMAL(14,3) NOT NULL,
+  on_hand_per_count DECIMAL(14,3) NOT NULL,
+  unit_price_snapshot DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  remarks TEXT NULL,
+  PRIMARY KEY (count_item_id),
+  UNIQUE KEY uq_count_lot (count_id, lot_id),
+  CONSTRAINT fk_count_items_count FOREIGN KEY (count_id)
+    REFERENCES physical_counts (count_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_count_items_lot FOREIGN KEY (lot_id)
+    REFERENCES item_lots (lot_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
 
-INSERT INTO `users` (`user_id`, `full_name`, `position_title`, `username`, `password_hash`, `is_active`, `created_at`) VALUES
-(4, 'Admin Name', '', 'admin1', '$2y$12$J0z48wbi5O3/LdjqdAXd6Od5aP42hQaevIkgBeHal7XV0D4NyIpH6', 1, '2026-11-12 14:35:10'),
-(6, 'Pharmacist Name', '', 'pharmacist1', '$2y$12$IXPQZtx/8EkARbNj/48sauRytg/lGq7yvnSJZ6DbDanBogjzhGZwa', 1, '2026-11-12 14:48:38');
+CREATE TABLE IF NOT EXISTS audit_logs (
+  log_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id INT UNSIGNED NULL,
+  action VARCHAR(100) NOT NULL,
+  entity_type VARCHAR(64) NOT NULL,
+  entity_id BIGINT UNSIGNED NULL,
+  before_data JSON NULL,
+  after_data JSON NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (log_id),
+  KEY idx_audit_user_date (user_id, created_at),
+  KEY idx_audit_entity (entity_type, entity_id),
+  CONSTRAINT fk_audit_logs_user FOREIGN KEY (user_id)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
 
--- --------------------------------------------------------
+INSERT INTO roles (role_name)
+VALUES ('admin'), ('pharmacist')
+ON DUPLICATE KEY UPDATE role_name = VALUES(role_name);
 
---
--- Table structure for table `user_roles`
---
-
-CREATE TABLE `user_roles` (
-  `user_id` int(10) UNSIGNED NOT NULL,
-  `role_id` int(10) UNSIGNED NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
---
--- Dumping data for table `user_roles`
---
-
-INSERT INTO `user_roles` (`user_id`, `role_id`) VALUES
-(4, 1),
-(6, 2);
-
---
--- Indexes for dumped tables
---
-
---
--- Indexes for table `roles`
---
-ALTER TABLE `roles`
-  ADD PRIMARY KEY (`role_id`),
-  ADD UNIQUE KEY `uq_roles_role_name` (`role_name`);
-
---
--- Indexes for table `users`
---
-ALTER TABLE `users`
-  ADD PRIMARY KEY (`user_id`),
-  ADD UNIQUE KEY `uq_users_username` (`username`);
-
---
--- Indexes for table `user_roles`
---
-ALTER TABLE `user_roles`
-  ADD PRIMARY KEY (`user_id`,`role_id`),
-  ADD KEY `fk_user_roles_role` (`role_id`);
-
---
--- AUTO_INCREMENT for dumped tables
---
-
---
--- AUTO_INCREMENT for table `roles`
---
-ALTER TABLE `roles`
-  MODIFY `role_id` int(10) UNSIGNED NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=5;
-
---
--- AUTO_INCREMENT for table `users`
---
-ALTER TABLE `users`
-  MODIFY `user_id` int(10) UNSIGNED NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=7;
-
---
--- Constraints for dumped tables
---
-
---
--- Constraints for table `user_roles`
---
-ALTER TABLE `user_roles`
-  ADD CONSTRAINT `fk_user_roles_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`role_id`),
-  ADD CONSTRAINT `fk_user_roles_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`) ON DELETE CASCADE;
-COMMIT;
-
-/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
-/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
-/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
+INSERT INTO stock_types (name)
+VALUES ('Regular'), ('Donation'), ('MHMAP')
+ON DUPLICATE KEY UPDATE name = VALUES(name);

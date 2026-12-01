@@ -4,6 +4,40 @@ import { calculateInventoryTotals } from '../utils/inventoryCalculations.js'
 const storagePrefix = 'pharma-sample-inventory:'
 const syncEventName = 'pharma-sample-inventory-change'
 const basePeriod = '2026-11'
+const legacyCleanupKey = 'pharma-database-transition-cleanup-v1'
+
+function clearLegacySampleDataOnce() {
+  if (typeof window === 'undefined') return
+  try {
+    if (window.localStorage.getItem(legacyCleanupKey)) return
+    const inventoryKeys = []
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index)
+      if (key?.startsWith(storagePrefix)) inventoryKeys.push(key)
+    }
+    inventoryKeys.forEach((key) => window.localStorage.removeItem(key))
+    window.localStorage.removeItem('pharma-sample-stock-movements')
+    window.localStorage.setItem(legacyCleanupKey, 'done')
+
+    const draftPrefixes = [
+      'pharma-inventory-form-draft:',
+      'pharma-stock-card-draft:',
+    ]
+    const sessionKeys = []
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index)
+      if (
+        draftPrefixes.some((prefix) => key?.startsWith(prefix)) ||
+        key === 'pharma-selected-stock-card'
+      ) sessionKeys.push(key)
+    }
+    sessionKeys.forEach((key) => window.sessionStorage.removeItem(key))
+  } catch {
+    // Ignore browser storage restrictions; the empty database fallback still applies.
+  }
+}
+
+clearLegacySampleDataOnce()
 
 export function isCarryForwardPeriod(period) {
   return period > basePeriod
@@ -207,13 +241,14 @@ function mergeInventoryMonth(section, previousRows, currentRows, period) {
 }
 
 function rowsForPeriod(section, fallbackRows, period) {
+  void fallbackRows // Legacy sample rows are no longer used as inventory data.
   let rows
 
   if (period < basePeriod) {
-    rows = emptyPeriod(fallbackRows)
+    rows = emptyPeriod([])
   } else if (period === basePeriod) {
     const exactBase = readStored(periodKey(section, basePeriod))
-    const baseRows = exactBase || readStored(`${storagePrefix}${section}`) || fallbackRows
+    const baseRows = exactBase || readStored(`${storagePrefix}${section}`) || []
     if (exactBase) {
       const weeklyRanges = ['1-7', '8-14', '15-21', '22-28', '29-31']
       rows = baseRows.map((item) => {
@@ -226,7 +261,7 @@ function rowsForPeriod(section, fallbackRows, period) {
     }
   } else {
     let cursor = basePeriod
-    rows = readStored(periodKey(section, basePeriod)) || readStored(`${storagePrefix}${section}`) || fallbackRows
+    rows = readStored(periodKey(section, basePeriod)) || readStored(`${storagePrefix}${section}`) || []
     let safety = 0
     while (cursor < period && safety < 1200) {
       cursor = nextPeriod(cursor)
@@ -253,7 +288,7 @@ function rowsForPeriod(section, fallbackRows, period) {
     }
     storedKeys.sort()
     const catalogByProduct = new Map()
-    const catalogSources = [readStored(`${storagePrefix}${section}`), ...storedKeys.map(readStored), fallbackRows]
+    const catalogSources = [readStored(`${storagePrefix}${section}`), ...storedKeys.map(readStored)]
     catalogSources.forEach((source) => {
       if (!Array.isArray(source)) return
       source.forEach((item) => {

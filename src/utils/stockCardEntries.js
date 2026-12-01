@@ -36,13 +36,17 @@ export function reconcileStockCardEntries(item, stockMonth) {
   for (const entry of existing) {
     if (isReceipt(entry)) {
       const savedDate = dateToISO(entry.date)
-      let index = deliveries.findIndex((delivery, rowIndex) => !matchedDeliveries.has(rowIndex) && delivery.date === savedDate && delivery.qty === (Number(entry.receipt) || 0) && delivery.vendor === String(entry.reference || '').trim())
+      const savedSupplier = String(entry.party || '').trim()
+      let index = deliveries.findIndex((delivery, rowIndex) => !matchedDeliveries.has(rowIndex) && delivery.date === savedDate && delivery.qty === (Number(entry.receipt) || 0) && delivery.vendor === savedSupplier)
+      if (index < 0 && savedSupplier) index = deliveries.findIndex((delivery, rowIndex) => !matchedDeliveries.has(rowIndex) && delivery.date === savedDate && delivery.vendor === savedSupplier)
+      // Legacy stock-card rows stored the supplier in Reference; match those once, then separate the fields.
+      if (index < 0) index = deliveries.findIndex((delivery, rowIndex) => !matchedDeliveries.has(rowIndex) && delivery.date === savedDate && delivery.qty === (Number(entry.receipt) || 0) && delivery.vendor === String(entry.reference || '').trim())
       if (index < 0) index = deliveries.findIndex((delivery, rowIndex) => !matchedDeliveries.has(rowIndex) && delivery.date === savedDate && delivery.vendor === String(entry.reference || '').trim())
       if (index < 0) index = deliveries.findIndex((delivery, rowIndex) => !matchedDeliveries.has(rowIndex) && delivery.date === savedDate)
       if (index >= 0) {
         matchedDeliveries.add(index)
         const delivery = deliveries[index]
-        preservedEntries.push({ ...entry, date: delivery.date, reference: delivery.vendor, receipt: delivery.qty, issue: 0, createdAt: delivery.createdAt || entry.createdAt })
+        preservedEntries.push({ ...entry, date: delivery.date, party: delivery.vendor, receipt: delivery.qty, issue: 0, createdAt: delivery.createdAt || entry.createdAt })
       }
       continue
     }
@@ -53,7 +57,7 @@ export function reconcileStockCardEntries(item, stockMonth) {
     preservedEntries.push(entry)
   }
 
-  const newReceipts = deliveries.filter((_, index) => !matchedDeliveries.has(index)).map((delivery) => ({ date: delivery.date, reference: delivery.vendor, receipt: delivery.qty, issue: 0, office: '', days: '', createdAt: delivery.createdAt }))
+  const newReceipts = deliveries.filter((_, index) => !matchedDeliveries.has(index)).map((delivery) => ({ date: delivery.date, reference: '', party: delivery.vendor, receipt: delivery.qty, issue: 0, office: '', days: '', createdAt: delivery.createdAt }))
   const newIssues = Object.entries(dailyValues).flatMap(([day, quantity]) => {
     const date = dailyDate(day)
     if (validIssueDates.has(date)) return []

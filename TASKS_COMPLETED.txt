@@ -1,5 +1,33 @@
 JVGH PHARMACY INVENTORY SYSTEM - TASK UPDATE
-Updated: November 22, 2026
+Updated: December 2, 2026
+
+LATEST UPDATE - STOCK MOVEMENT TESTING AND EXCEL EXPORTS
+
+STATUS: IN PROGRESS - local testing is ongoing; the latest Excel export changes still need to be downloaded and checked on the laptop before this work is considered verified.
+
+Stock movement tests completed in the live MySQL database
+- Confirmed January 2027 had no movements and carried forward the Regular Sodium Chloride balance of 6.
+- Confirmed a February 2, 2027 Stock In of 100 and a February 3, 2027 Stock Out of 6 produce February Beginning Balance 6, Ending Balance 100, and Monthly Consumption 6.
+- Voided the test Stock In and Stock Out; confirmed the February balance returned to 6 with zero monthly consumption.
+- Tried a Stock Out of 7 when only 6 units were available; the app warned that the balance cannot go below zero and did not save the movement.
+- Confirmed the month filter shows only transactions for the selected month; choose February 2027 in Stock Movements to review February activity.
+
+Excel export updates
+- RPCI Regular and Donation/MHMAP export sheets now set the "As of" title from the selected month instead of retaining the template's November 2026 title.
+- RPCI Excel Balance Per Card and On Hand Per Count are both mapped to Monthly Consumption, matching the supplied reference example.
+- Print preview/printing was left unchanged; user confirmed the one-file print behavior is good.
+- Pending user verification: export the February 2027 workbook on the laptop and confirm the RPCI title says "As of February 2027" and the quantity columns match the expected monthly consumption.
+
+Previous database/item numbering update
+- Item numbering is section-specific: Regular, Donation, and MHMAP each begin at item number 1 and continue independently when items are added.
+- Item IDs remain database identifiers; displayed stock numbers are separate per-section numbers.
+
+Verification notes
+- Stock movement results above were checked from the user's live app screenshots.
+- The latest Excel changes have not yet been confirmed in a newly downloaded workbook after the title update.
+- No build or automated tests were run for this latest Excel update.
+
+--- PREVIOUS TASK HISTORY ---
  
 COMPLETED
  
@@ -413,4 +441,33 @@ Stock movements and dashboard activity - November 29, 2026
 - Kept sample movement and inventory data in browser local storage; this sample mode is not connected to the database.
 - Split MHMAP into its own inventory page implementation instead of rendering the Donation inventory component; MHMAP continues to use its own `mhmap` storage section and movement records.
 - Updated the Excel exporter for the expanded November 2026 template: aligned the 1,057-row Regular, Donation, and MHMAP sections across Inventory Report, Monthly Consumption, and RCPI sheets; moved signature fields to their new cells; and hid unused RCPI rows. RCPI Balance Per Card and On Hand Per Count now use Monthly Consumption.
+
+Login and Team Access password visibility - November 30, 2026
+- Added an accessible Show / Hide password control to the sign-in form.
+- Updated the login branding to show a larger JVGH Pharmacy logo and label without a clickable link or white logo backdrop; omitted the DOH logo.
+- Added a Show / Hide password control to the Add / Edit User form in Team Access. The edit form still leaves the existing password hidden and only shows a newly entered password.
+- Confirmed the admin navigation path is Settings > User Management; the page heading is Team Access.
+
+RCPI Excel signer - November 30, 2026
+- Updated RCPI Regular and RCPI Donation exports to use the requested Noted by signer: Jeremie V. Villanueva-San Juan, RPh, Pharmacist III.
+
+Regular E-STOCK export peso prices - November 30, 2026
+- Updated exported Regular inventory Unit Price and DPRI Price values to display as Philippine pesos with two decimal places (for example, ₱44.55).
+- Added peso (₱) prefixes to the Unit Price and DPRI Price controls in the Regular inventory Add/Edit item form; the fields continue to store numeric values.
+- Dynamically widened exported Regular, Donation, and MHMAP daily quantity columns when large quantities need more room, preventing Excel from displaying values as `####`.
+
+Pharmacist workspace access - November 30, 2026
+- Routed signed-in pharmacist accounts to the inventory workspace for Overview, Regular, Donation, MHMAP, Stock Movements, Stock Cards, and reports.
+- Hid admin-only Settings and Team Access, skipped the admin user-list request, and redirected pharmacist attempts to open admin-only sections back to Overview.
+- Inventory and activity continue to use the app's existing browser-local sample storage; cross-device shared database persistence is not implemented yet.
+
+Pharmacist account settings - November 30, 2026
+- Added a Settings > Account Settings page available to both admin and pharmacist accounts.
+- Accounts can update their own name and change their password after confirming the current password; passwords remain hashed by the PHP API.
+- The signed-in user's position/title is shown read-only in their profile. Admins continue to manage titles and promotions from User Management.
+- Added validation so unchanged account settings no longer report a false save success.
+
+User and inventory modal behavior - November 30, 2026
+- Prevented Edit/Add User, Donation, and MHMAP forms from closing when the dimmed backdrop is clicked, avoiding accidental loss of unsaved entries.
+- Standardized the User Management role dropdown arrow and removed the close X; Cancel remains the explicit dismiss action.
 

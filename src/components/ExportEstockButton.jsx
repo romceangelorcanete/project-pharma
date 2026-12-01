@@ -25,29 +25,16 @@ export default function ExportEstockButton({
     if (exporting) return;
     setExporting(true);
     try {
-      const [regularModule, donationModule, mhmapModule] = await Promise.all([
-        import("../pages/RegularInventory.jsx"),
-        import("../pages/DonationInventory.jsx"),
-        import("../pages/MhmapInventory.jsx"),
-      ]);
-      const resolveRows = (providedRows, section, fallbackRows) => {
+      const resolveRows = (providedRows, section) => {
         if (providedRows !== undefined && providedRows !== null)
           return providedRows;
         if (activeSheet === section && rows !== undefined) return rows;
-        return readInventoryRows(section, fallbackRows, stockMonth);
+        return readInventoryRows(section, [], stockMonth);
       };
       const workbookRows = {
-        regularRows: resolveRows(
-          regularRows,
-          "regular",
-          regularModule.sampleRegularRows,
-        ),
-        donationRows: resolveRows(
-          donationRows,
-          "donation",
-          donationModule.sampleDonationRows,
-        ),
-        mhmapRows: resolveRows(mhmapRows, "mhmap", mhmapModule.sampleMhmapRows),
+        regularRows: resolveRows(regularRows, "regular"),
+        donationRows: resolveRows(donationRows, "donation"),
+        mhmapRows: resolveRows(mhmapRows, "mhmap"),
         preparedBy,
         preparedByPosition,
         stockMonth,

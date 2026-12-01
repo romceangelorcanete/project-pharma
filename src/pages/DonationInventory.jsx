@@ -4,11 +4,12 @@ import MDYDateInput from "../components/MDYDateInput.jsx";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
 import { getRegularDropdownOptions } from "./regularDropdownOptions.js";
 import useInventoryRows, {
-  deleteInventoryItem,
   persistInventoryRows,
 } from "../hooks/useInventoryRows.js";
 import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
 import { reconcileStockCardEntries, timestampChangedDailyIssues } from "../utils/stockCardEntries.js";
+import { requestJson } from "../services/api.js";
+import { mapRegularDatabaseRows } from "./RegularInventory.jsx";
 import "./RegularInventory.css";
 import "./DonationInventory.css";
 
@@ -131,6 +132,7 @@ function expiryToStock(value = "") {
 }
 
 export default function DonationInventory({
+  csrfToken,
   stockMonth,
   onStockMonthChange,
   monthLabel,
@@ -154,6 +156,21 @@ export default function DonationInventory({
     : "donation-inventory-page";
   const sectionId = isMhmap ? "mhmap" : "donation";
   const [rows, setRows] = useInventoryRows(sectionId, initialRows, stockMonth);
+  const [databaseError, setDatabaseError] = useState("");
+  const [databaseLoading, setDatabaseLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    setDatabaseLoading(true);
+    requestJson(`/api/inventory/index.php?section=${sectionId}&month=${encodeURIComponent(stockMonth)}`)
+      .then((result) => {
+        if (!active) return;
+        setRows(mapRegularDatabaseRows(result.rows, stockMonth));
+        setDatabaseError("");
+      })
+      .catch((error) => { if (active) setDatabaseError(error.message); })
+      .finally(() => { if (active) setDatabaseLoading(false); });
+    return () => { active = false; };
+  }, [sectionId, stockMonth, setRows]);
   const draftStorageKey = `pharma-inventory-form-draft:${sectionId}:${stockMonth}`;
   const [savedFormDraft] = useState(() => {
     try {
@@ -350,8 +367,32 @@ export default function DonationInventory({
     }));
   }
 
-  function saveItem(event) {
+  async function saveItem(event) {
     event.preventDefault();
+    setDatabaseError("");
+    const lotNumbers = itemForm.lotNumbers.map((lot) => lot.trim()).filter(Boolean);
+    const expiryDates = itemForm.expiryDates.map((date) => date.trim()).filter(Boolean);
+    if (lotNumbers.length > 1 || expiryDates.length > 1) {
+      setDatabaseError("For this first database test, enter one lot and one expiry date per item.");
+      return;
+    }
+    const existingForEdit = rows.find((item) => item.no === editingNo);
+    const normalizeDeliveries = (entries) => entries
+      .filter((delivery) => Number(delivery.qty) > 0 || delivery.vendor.trim())
+      .map((delivery) => `${dateToStockValue(delivery.date || "")}|${Number(delivery.qty) || 0}|${delivery.vendor.trim()}`)
+      .sort();
+    const normalizeDaily = (entries) => Object.entries(entries || {})
+      .map(([day, quantity]) => [Number(day), Number(quantity) || 0])
+      .filter(([, quantity]) => quantity > 0)
+      .sort(([left], [right]) => left - right);
+    const changedStockEntries = editingNo === null
+      ? itemForm.deliveries.some((delivery) => Number(delivery.qty) > 0 || delivery.vendor.trim()) || Object.values(itemForm.daily).some((quantity) => Number(quantity) > 0)
+      : JSON.stringify(normalizeDeliveries(itemForm.deliveries)) !== JSON.stringify(normalizeDeliveries(existingForEdit?.deliveries || [])) ||
+        JSON.stringify(normalizeDaily(itemForm.daily)) !== JSON.stringify(normalizeDaily(existingForEdit?.daily || {}));
+    if (changedStockEntries) {
+      setDatabaseError("Change deliveries and daily consumption through Stock Movements so the ledger stays accurate.");
+      return;
+    }
     const beginning = Number(itemForm.beginning) || 0;
     const deliveries = itemForm.deliveries
       .filter(
@@ -406,11 +447,43 @@ export default function DonationInventory({
       monthly: calculatedTotals.monthly,
       weekly: calculatedTotals.weekly,
     };
-    setRows((current) =>
-      editingNo === null
-        ? [...current, newItem]
-        : current.map((item) => (item.no === editingNo ? newItem : item)),
-    );
+    try {
+      const existing = rows.find((item) => item.no === editingNo);
+      if (editingNo !== null && (!existing?.itemId || !existing?.lotId)) {
+        setDatabaseError("This item is missing its database item/lot reference.");
+        return;
+      }
+      const savingExisting = editingNo !== null;
+      const payload = {
+        section: sectionId,
+        month: stockMonth,
+        name: newItem.name,
+        unit: newItem.unit,
+      };
+      if (savingExisting) {
+        Object.assign(payload, {
+          itemId: existing.itemId,
+          lotId: existing.lotId,
+          lotNumber: lotNumbers[0] || "",
+          expiryDate: expiryDates[0] || "",
+          beginningBalance: beginning,
+        });
+      } else {
+        Object.assign(payload, {
+          lots: [{ lotNumber: lotNumbers[0] || "", expiryDate: expiryDates[0] || "", beginningBalance: beginning }],
+        });
+      }
+      await requestJson(savingExisting ? "/api/inventory/update.php" : "/api/inventory/create.php", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify(payload),
+      });
+      const refreshed = await requestJson(`/api/inventory/index.php?section=${sectionId}&month=${encodeURIComponent(stockMonth)}`);
+      setRows(mapRegularDatabaseRows(refreshed.rows, stockMonth));
+    } catch (error) {
+      setDatabaseError(error.message);
+      return;
+    }
     setSearch("");
     setUnitFilter("all");
     setSort("default");
@@ -418,19 +491,27 @@ export default function DonationInventory({
     setEditingNo(null);
   }
 
-  function deleteItem() {
-    const itemName = rows.find((item) => item.no === editingNo)?.name;
-    if (
-      !window.confirm(
-        `Delete ${itemName || "this donation item"} from the sample list?`,
-      )
-    )
+  async function deleteItem() {
+    const item = rows.find((row) => row.no === editingNo);
+    if (!item?.itemId || !item?.lotId) {
+      setDatabaseError("This item is missing its database item/lot reference.");
       return;
-    const itemToDelete = rows.find((item) => item.no === editingNo);
-    if (itemToDelete) deleteInventoryItem(sectionId, itemToDelete);
-    setRows((current) => current.filter((item) => item.no !== editingNo));
-    setItemFormOpen(false);
-    setEditingNo(null);
+    }
+    if (!window.confirm(`Permanently delete ${item.name}, all its lots, and its stock movement history? This cannot be undone.`)) return;
+    try {
+      await requestJson("/api/inventory/delete.php", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ section: sectionId, itemId: item.itemId }),
+      });
+      const refreshed = await requestJson(`/api/inventory/index.php?section=${sectionId}&month=${encodeURIComponent(stockMonth)}`);
+      setRows(mapRegularDatabaseRows(refreshed.rows, stockMonth));
+      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
+      setItemFormOpen(false);
+      setEditingNo(null);
+    } catch (error) {
+      setDatabaseError(error.message);
+    }
   }
 
   function updateDelivery(index, key, value) {
@@ -461,12 +542,12 @@ export default function DonationInventory({
           </div>
           <div className="ledger-actions">
             <span className="sample-indicator">
-              <i /> Sample data
+              <i /> {databaseLoading ? "Loading database" : databaseError ? "Database unavailable" : "Database"}
             </span>
           </div>
         </div>
         <div className="regular-inventory-actions">
-          <span>Sample only · not saved to database</span>
+          <span>{pageLabel} inventory · loaded from MySQL</span>
           <div className="regular-toolbar-actions">
             <ExportEstockButton
               rows={rows}
@@ -561,12 +642,6 @@ export default function DonationInventory({
         <div
           className="regular-item-modal-backdrop"
           role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setItemFormOpen(false);
-              setEditingNo(null);
-            }
-          }}
         >
           <section
             className="regular-item-modal"
@@ -577,16 +652,17 @@ export default function DonationInventory({
             <div className="regular-item-modal-heading">
               <div>
                 <span className="ledger-kicker">
-                  E-STOCK / {pageLabel.toUpperCase()} · SAMPLE
+                  E-STOCK / {pageLabel.toUpperCase()} · DATABASE
                 </span>
                 <h2 id="donation-item-title">
                   {editingNo === null
                     ? `Add ${pageLabel.toLowerCase()} item`
                     : `Edit ${pageLabel.toLowerCase()} item`}
                 </h2>
-                <p>This preview is not saved to the database.</p>
+                <p>New items save to MySQL. For this first connection, enter one lot and leave delivery and consumption blank.</p>
               </div>
             </div>
+            {databaseError && <p role="alert" style={{ color: "#b42318", fontSize: 12, margin: "12px 0 0" }}>{databaseError}</p>}
             <form className="regular-item-form" onSubmit={saveItem}>
               <label className="regular-item-name-field">
                 Item Name
@@ -938,8 +1014,8 @@ export default function DonationInventory({
                 </button>
                 <button type="submit" className="regular-add-item-button">
                   {editingNo === null
-                    ? "Add sample item"
-                    : "Save sample changes"}
+                    ? "Save item to database"
+                    : "Save changes"}
                 </button>
               </div>
             </form>

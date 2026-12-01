@@ -27,6 +27,28 @@
   pointer-events: none;
 }
 
+.login-brand-row {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.login-brand-row .brand {
+  gap: 18px;
+  font-size: 24px;
+}
+
+.login-brand-row .brand-mark {
+  width: 82px;
+  height: 82px;
+  flex-basis: 82px;
+  box-shadow: 0 7px 18px rgba(25, 63, 43, 0.14);
+}
+
 .login-intro {
   min-height: 620px;
   padding: 46px 0;
@@ -108,9 +130,9 @@
 .login-panel {
   padding: clamp(28px, 5vw, 48px);
   border: 1px solid rgba(210, 224, 215, 0.9);
-  border-radius: 26px;
+  border-radius: 28px;
   background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 26px 70px rgba(27, 62, 46, 0.1), 0 3px 10px rgba(27, 62, 46, 0.035);
+  box-shadow: 0 30px 80px rgba(27, 62, 46, 0.12), 0 3px 12px rgba(27, 62, 46, 0.04);
   backdrop-filter: blur(12px);
 }
 
@@ -158,6 +180,46 @@
   border-color: #31825d;
   background: #fff;
   outline: 3px solid rgba(49, 130, 93, 0.14);
+}
+
+.password-input-wrap {
+  position: relative;
+}
+
+.password-input-wrap input {
+  padding-right: 68px;
+}
+
+.password-input-wrap:focus-within input {
+  border-color: #31825d;
+  background: #fff;
+  outline: 3px solid rgba(49, 130, 93, 0.14);
+}
+
+.password-visibility-button {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  min-width: 48px;
+  padding: 7px 8px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #397b5e;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.password-visibility-button:hover {
+  background: #edf6ef;
+}
+
+.password-visibility-button:focus-visible {
+  outline: 2px solid #31825d;
+  outline-offset: 1px;
 }
 
 .submit-button {
@@ -414,6 +476,11 @@
 .dashboard-live-clock { color: #728078; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sample-indicator { display: inline-flex; align-items: center; gap: 7px; color: #728078; font-size: 11px; }
 .sample-indicator i, .stock-status i { width: 7px; height: 7px; border-radius: 50%; background: #78a58a; }
+.database-status-connected { color: #18794e; }
+.database-status-connected i { background: #168a55; box-shadow: 0 0 0 3px rgba(22, 138, 85, .12); }
+.database-status-disconnected { color: #b42318; }
+.database-status-disconnected i { background: #d92d20; }
+.database-status-checking i { background: #d59a25; }
 .dashboard-welcome { display: flex; align-items: end; justify-content: space-between; padding: 27px 0 21px; }
 .dashboard-welcome h2 { margin: 0; color: #253a30; font-size: 21px; letter-spacing: -.035em; }
 .dashboard-welcome p { margin: 6px 0 0; color: #7c8981; font-size: 12px; }
@@ -532,6 +599,8 @@
 .card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .card-heading h2 { margin: 0; color: #2b4035; font-size: 14px; letter-spacing: -.02em; }
 .card-heading p { margin: 5px 0 0; color: #929c96; font-size: 10px; }
+.movement-card .card-heading p { display: none; }
+.movement-card-period { display: block; margin-top: 5px; color: #929c96; font-size: 10px; }
 .card-heading > a, .team-link { color: #397a57; font-size: 10px; font-weight: 700; text-decoration: none; white-space: nowrap; }
 .card-heading > a span, .team-link span { margin-left: 3px; }
 .table-wrap { overflow-x: auto; margin: 16px -18px -4px; }
@@ -579,6 +648,7 @@
 .dashboard-main-overview .legend-in { background: #4298ae; }
 .dashboard-main-overview .legend-out { background: #8fc5a0; }
 .overview-chart-print { min-height: 34px; padding: 0 13px; border: 1px solid #dce6df; border-radius: 7px; background: #fff; color: #286b48; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.overview-chart-actions { display: flex; align-items: center; gap: 8px; }
 .overview-chart-print:hover { background: #f2f8f4; }
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
@@ -632,6 +702,21 @@
   .login-intro {
     min-height: auto;
     padding: 0;
+  }
+
+  .login-brand-row {
+    padding: 0;
+  }
+
+  .login-brand-row .brand {
+    gap: 14px;
+    font-size: 19px;
+  }
+
+  .login-brand-row .brand-mark {
+    width: 64px;
+    height: 64px;
+    flex-basis: 64px;
   }
 
   .intro-copy {

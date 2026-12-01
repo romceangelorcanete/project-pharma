@@ -10,6 +10,7 @@ export default function App() {
   });
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -135,9 +136,9 @@ export default function App() {
 
   if (auth.user) {
     const roles = auth.user.roles || [];
-    const isAdmin = roles.includes("admin");
+    const hasWorkspaceAccess = roles.includes("admin") || roles.includes("pharmacist");
 
-    if (isAdmin) {
+    if (hasWorkspaceAccess) {
       return (
         <AdminDashboard
           user={auth.user}
@@ -222,14 +223,16 @@ export default function App() {
   return (
     <main className="page-shell login-layout">
       <section className="login-intro" aria-label="Pharmacy inventory system">
-        <a className="brand" href="/" aria-label="JVGH Pharmacy home">
-          <span className="brand-mark">
-            <img src="/jvgh-pharmacy-icon.jpg" alt="" />
-          </span>
-          <span>
-            JVGH <strong>PHARMACY</strong>
-          </span>
-        </a>
+        <div className="login-brand-row">
+          <div className="brand" aria-label="JVGH Pharmacy">
+            <span className="brand-mark">
+              <img src="/jvgh-pharmacy-icon.jpg" alt="JVGH logo" />
+            </span>
+            <span>
+              JVGH <strong>PHARMACY</strong>
+            </span>
+          </div>
+        </div>
         <div className="intro-copy">
           <p className="eyebrow">PHARMACY INVENTORY SYSTEM</p>
           <h1>Better visibility for every stock movement.</h1>
@@ -277,15 +280,26 @@ export default function App() {
           />
 
           <label htmlFor="password">Password</label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
+          <div className="password-input-wrap">
+            <input
+              id="password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+            <button
+              className="password-visibility-button"
+              type="button"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword((visible) => !visible)}
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
 
           <button
             className="submit-button"

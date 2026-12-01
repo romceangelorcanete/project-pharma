@@ -3,13 +3,13 @@ import MonthlyStockCard from "../components/MonthlyStockCard.jsx";
 import MDYDateInput from "../components/MDYDateInput.jsx";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
 import useInventoryRows, {
-  deleteInventoryItem,
   isCarryForwardPeriod,
   persistInventoryRows,
 } from "../hooks/useInventoryRows.js";
 import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
 import { reconcileStockCardEntries, timestampChangedDailyIssues } from "../utils/stockCardEntries.js";
 import { getRegularDropdownOptions } from "./regularDropdownOptions.js";
+import { requestJson } from "../services/api.js";
 import "./RegularInventory.css";
 
 export const sampleRegularRows = [
@@ -144,7 +144,43 @@ function regularProductKey(item) {
     .join("|");
 }
 
+export function mapRegularDatabaseRows(rows, period) {
+  const [year, month] = period.split("-").map(Number);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  return rows.map((row) => {
+    const expiry = row.expiry
+      ? new Date(`${row.expiry}T00:00:00`).toLocaleDateString("en-US")
+      : "";
+    const deliveries = (row.deliveries || []).map((delivery) => ({
+      ...delivery,
+      date: toStockCardDate(delivery.date || ""),
+    }));
+    const item = {
+      no: row.stockNo ?? row.id,
+      stockNo: row.stockNo ?? "",
+      itemId: row.itemId,
+      lotId: row.lotId,
+      name: row.name,
+      unit: row.unit || "",
+      price: `₱${Number(row.price || 0).toFixed(2)}`,
+      dpri: `₱${Number(row.dpri || 0).toFixed(2)}`,
+      category: row.category || "",
+      other: row.other || "",
+      expiry,
+      lot: row.lot || "",
+      beginning: Number(row.beginning) || 0,
+      deliveries,
+      daily: row.daily || {},
+      stockCardEntries: row.stockCardEntries || [],
+      stockCardHistory: row.stockCardHistory || [],
+    };
+    const totals = calculateInventoryTotals(item, weeklyRanges, daysInMonth);
+    return { ...item, ending: totals.ending, monthly: totals.monthly, weekly: totals.weekly };
+  });
+}
+
 export default function RegularInventory({
+  csrfToken,
   stockMonth,
   onStockMonthChange,
   onOpenStockCard,
@@ -162,6 +198,25 @@ export default function RegularInventory({
     sampleRegularRows,
     stockMonth,
   );
+  const [databaseError, setDatabaseError] = useState("");
+  const [databaseLoading, setDatabaseLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    setDatabaseLoading(true);
+    requestJson(`/api/inventory/index.php?section=regular&month=${encodeURIComponent(stockMonth)}`)
+      .then((result) => {
+        if (!active) return;
+        setRows(mapRegularDatabaseRows(result.rows, stockMonth));
+        setDatabaseError("");
+      })
+      .catch((error) => {
+        if (active) setDatabaseError(error.message);
+      })
+      .finally(() => {
+        if (active) setDatabaseLoading(false);
+      });
+    return () => { active = false; };
+  }, [stockMonth, daysInMonth, setRows]);
   const draftStorageKey = `pharma-inventory-form-draft:regular:${stockMonth}`;
   const [savedFormDraft] = useState(() => {
     try {
@@ -412,8 +467,9 @@ export default function RegularInventory({
     }));
   }
 
-  function addSampleItem(event) {
+  async function addSampleItem(event) {
     event.preventDefault();
+    setDatabaseError("");
     const candidateKey = regularProductKey({
       name: itemForm.name.trim(),
       unit: itemForm.unit.trim(),
@@ -434,6 +490,29 @@ export default function RegularInventory({
       window.alert(
         `${itemForm.name.trim()} already exists in the item list. Edit the existing item instead.`,
       );
+      return;
+    }
+    const lotNumbers = itemForm.lotNumbers.map((lot) => lot.trim()).filter(Boolean);
+    const expiryDates = itemForm.expiryDates.map((expiry) => expiry.trim()).filter(Boolean);
+    if (lotNumbers.length > 1 || expiryDates.length > 1) {
+      setDatabaseError("For this first database test, enter one lot and one expiry date per item.");
+      return;
+    }
+    const existingForEdit = rows.find((item) => item.no === editingItemNo);
+    const normalizeDeliveries = (deliveries) => deliveries
+      .filter((delivery) => Number(delivery.qty) > 0 || delivery.vendor.trim())
+      .map((delivery) => `${toStockCardDate(delivery.date || "")}|${Number(delivery.qty) || 0}|${delivery.vendor.trim()}`)
+      .sort();
+    const normalizeDaily = (daily) => Object.entries(daily || {})
+      .map(([day, quantity]) => [Number(day), Number(quantity) || 0])
+      .filter(([, quantity]) => quantity > 0)
+      .sort(([left], [right]) => left - right);
+    const changedStockEntries = editingItemNo === null
+      ? itemForm.deliveries.some((delivery) => Number(delivery.qty) > 0 || delivery.vendor.trim()) || Object.values(itemForm.daily).some((quantity) => Number(quantity) > 0)
+      : JSON.stringify(normalizeDeliveries(itemForm.deliveries)) !== JSON.stringify(normalizeDeliveries(existingForEdit?.deliveries || [])) ||
+        JSON.stringify(normalizeDaily(itemForm.daily)) !== JSON.stringify(normalizeDaily(existingForEdit?.daily || {}));
+    if (changedStockEntries) {
+      setDatabaseError("Change deliveries and daily consumption through Stock Movements so the ledger stays accurate.");
       return;
     }
     const beginning = Number(itemForm.beginning) || 0;
@@ -495,12 +574,51 @@ export default function RegularInventory({
       monthly: calculatedTotals.monthly,
       weekly: calculatedTotals.weekly,
     };
-    if (editingItemNo !== null) {
-      setRows((current) =>
-        current.map((item) => (item.no === editingItemNo ? newItem : item)),
+    try {
+      const existing = rows.find((item) => item.no === editingItemNo);
+      if (editingItemNo !== null && (!existing?.itemId || !existing?.lotId)) {
+        setDatabaseError("This item is missing its database item/lot reference.");
+        return;
+      }
+      const savingExisting = editingItemNo !== null;
+      const payload = {
+        section: "regular",
+        month: stockMonth,
+        name: newItem.name,
+        unit: newItem.unit,
+        unitPrice: Number(itemForm.price) || 0,
+        dpriPrice: Number(itemForm.dpri) || 0,
+        category: newItem.category,
+        otherCategory: newItem.other,
+      };
+      if (savingExisting) {
+        Object.assign(payload, {
+          itemId: existing.itemId,
+          lotId: existing.lotId,
+          lotNumber: lotNumbers[0] || "",
+          expiryDate: expiryDates[0] || "",
+          beginningBalance: beginning,
+        });
+      } else {
+        Object.assign(payload, {
+          lots: [{ lotNumber: lotNumbers[0] || "", expiryDate: expiryDates[0] || "", beginningBalance: beginning }],
+        });
+      }
+      await requestJson(savingExisting ? "/api/inventory/update.php" : "/api/inventory/create.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      });
+      const refreshed = await requestJson(
+        `/api/inventory/index.php?section=regular&month=${encodeURIComponent(stockMonth)}`,
       );
-    } else {
-      setRows((current) => [...current, newItem]);
+      setRows(mapRegularDatabaseRows(refreshed.rows, stockMonth));
+    } catch (error) {
+      setDatabaseError(error.message);
+      return;
     }
     setSearch("");
     setUnitFilter("all");
@@ -511,18 +629,27 @@ export default function RegularInventory({
     setAddItemOpen(false);
   }
 
-  function deleteSampleItem() {
-    const itemName = rows.find((item) => item.no === editingItemNo)?.name;
-    if (
-      !window.confirm(`Delete ${itemName || "this item"} from the sample list?`)
-    )
+  async function deleteSampleItem() {
+    const item = rows.find((row) => row.no === editingItemNo);
+    if (!item?.itemId || !item?.lotId) {
+      setDatabaseError("This item is missing its database item/lot reference.");
       return;
-    const itemToDelete = rows.find((item) => item.no === editingItemNo);
-    if (itemToDelete) deleteInventoryItem("regular", itemToDelete);
-    setRows((current) => current.filter((item) => item.no !== editingItemNo));
-    setAddItemOpen(false);
-    setEditingItemNo(null);
-    setItemForm(blankItemForm(stockMonth));
+    }
+    if (!window.confirm(`Permanently delete ${item.name}, all its lots, and its stock movement history? This cannot be undone.`)) return;
+    try {
+      await requestJson("/api/inventory/delete.php", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({ section: "regular", itemId: item.itemId }),
+      });
+      const refreshed = await requestJson(`/api/inventory/index.php?section=regular&month=${encodeURIComponent(stockMonth)}`);
+      setRows(mapRegularDatabaseRows(refreshed.rows, stockMonth));
+      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
+      setAddItemOpen(false);
+      setEditingItemNo(null);
+    } catch (error) {
+      setDatabaseError(error.message);
+    }
   }
 
   return (
@@ -536,12 +663,12 @@ export default function RegularInventory({
           </div>
           <div className="ledger-actions">
             <span className="sample-indicator">
-              <i /> Sample data
+              <i /> {databaseLoading ? "Loading database" : databaseError ? "Database unavailable" : "Database"}
             </span>
           </div>
         </div>
         <div className="regular-inventory-actions">
-          <span>Sample only · not saved to database</span>
+          <span>Regular inventory · loaded from MySQL</span>
           <div className="regular-toolbar-actions">
             <ExportEstockButton
               rows={rows}
@@ -657,14 +784,19 @@ export default function RegularInventory({
             <div className="regular-item-modal-heading">
               <div>
                 <span className="ledger-kicker">
-                  E-STOCK / REGULAR · SAMPLE
+                  E-STOCK / REGULAR · DATABASE
                 </span>
                 <h2 id="regular-add-item-title">
                   {editingItemNo === null ? "Add item" : "Edit item"}
                 </h2>
-                <p>This preview is not saved to the database.</p>
+                <p>New items save to MySQL. For this first connection, enter one lot and leave delivery and consumption blank.</p>
               </div>
             </div>
+            {databaseError && (
+              <p role="alert" style={{ color: "#b42318", fontSize: 12, margin: "12px 0 0" }}>
+                {databaseError}
+              </p>
+            )}
             <form className="regular-item-form" onSubmit={addSampleItem}>
               <label className="regular-item-name-field">
                 Item Name
@@ -698,27 +830,33 @@ export default function RegularInventory({
               </label>
               <label>
                 Unit Price
-                <input
-                  name="price"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={itemForm.price}
-                  onChange={updateItemForm}
-                  placeholder="0.00"
-                />
+                <span className="regular-currency-input">
+                  <span aria-hidden="true">₱</span>
+                  <input
+                    name="price"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={itemForm.price}
+                    onChange={updateItemForm}
+                    placeholder="0.00"
+                  />
+                </span>
               </label>
               <label>
                 DPRI Price
-                <input
-                  name="dpri"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={itemForm.dpri}
-                  onChange={updateItemForm}
-                  placeholder="0.00"
-                />
+                <span className="regular-currency-input">
+                  <span aria-hidden="true">₱</span>
+                  <input
+                    name="dpri"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={itemForm.dpri}
+                    onChange={updateItemForm}
+                    placeholder="0.00"
+                  />
+                </span>
               </label>
               <label>
                 Category
@@ -1076,8 +1214,8 @@ export default function RegularInventory({
                 </button>
                 <button type="submit" className="regular-add-item-button">
                   {editingItemNo === null
-                    ? "Add sample item"
-                    : "Save sample changes"}
+                    ? "Save item to database"
+                    : "Save changes"}
                 </button>
               </div>
             </form>

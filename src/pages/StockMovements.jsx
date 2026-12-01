@@ -1,18 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import MDYDateInput from "../components/MDYDateInput.jsx";
 import MonthYearPicker from "../components/MonthYearPicker.jsx";
-import useInventoryRows, {
-  persistInventoryRows,
-} from "../hooks/useInventoryRows.js";
+import useInventoryRows from "../hooks/useInventoryRows.js";
 import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
 import { reconcileStockCardEntries } from "../utils/stockCardEntries.js";
 import formatDateMDY from "../utils/formatDateMDY.js";
-import {
-  readSampleStockMovements,
-  sampleStockMovementsEvent,
-  sampleStockMovementsKey,
-} from "../utils/sampleStockMovements.js";
-import { sampleRegularRows } from "./RegularInventory.jsx";
+import { requestJson } from "../services/api.js";
+import { mapRegularDatabaseRows, sampleRegularRows } from "./RegularInventory.jsx";
 import { sampleDonationRows } from "./DonationInventory.jsx";
 import { sampleMhmapRows } from "./MhmapInventory.jsx";
 import "./StockMovements.css";
@@ -125,7 +119,7 @@ function updateItemWithMovement(item, period, transaction) {
   return { ...item, deliveries, daily, stockCardEntries, ...totals };
 }
 
-export default function StockMovements({ stockMonth, onStockMonthChange }) {
+export default function StockMovements({ csrfToken, stockMonth, onStockMonthChange }) {
   const [regular, setRegular] = useInventoryRows(
     "regular",
     sampleRegularRows,
@@ -146,7 +140,7 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
     donation: { rows: donation, setRows: setDonation },
     mhmap: { rows: mhmap, setRows: setMhmap },
   };
-  const [movements, setMovements] = useState(readSampleStockMovements);
+  const [movements, setMovements] = useState([]);
   const [form, setForm] = useState(() => ({
     section: "regular",
     item: "",
@@ -159,6 +153,8 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
   }));
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [databaseLoaded, setDatabaseLoaded] = useState(false);
   const activeInventory = inventories[form.section];
   const selectedItem =
     activeInventory.rows.find((item) => idFor(item) === form.item) ||
@@ -190,14 +186,38 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
     [stockMonth],
   );
   useEffect(() => {
-    const sync = () => setMovements(readSampleStockMovements());
-    window.addEventListener("storage", sync);
-    window.addEventListener(sampleStockMovementsEvent, sync);
-    return () => {
-      window.removeEventListener("storage", sync);
-      window.removeEventListener(sampleStockMovementsEvent, sync);
-    };
-  }, []);
+    let active = true;
+    setLoading(true);
+    Promise.all([
+      ...sections.map((section) => requestJson(
+        `/api/inventory/index.php?section=${section.id}&month=${encodeURIComponent(stockMonth)}`,
+      )),
+      ...sections.map((section) => requestJson(
+        `/api/inventory/movements.php?section=${section.id}&month=${encodeURIComponent(stockMonth)}`,
+      )),
+    ])
+      .then((results) => {
+        if (!active) return;
+        const inventoryResults = results.slice(0, sections.length);
+        sections.forEach((section, index) => {
+          const databaseRows = mapRegularDatabaseRows(inventoryResults[index].rows, stockMonth);
+          inventories[section.id].setRows(databaseRows);
+        });
+        setMovements(results.slice(sections.length).flatMap((result) => result.rows));
+        setDatabaseLoaded(true);
+        setError("");
+      })
+      .catch((cause) => {
+        if (active) {
+          setDatabaseLoaded(false);
+          setError(cause.message);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [stockMonth, setRegular, setDonation, setMhmap]);
   function changeField(field, value) {
     setError("");
     setForm((current) => ({
@@ -207,7 +227,7 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
     }));
   }
 
-  function saveMovement(event) {
+  async function saveMovement(event) {
     event.preventDefault();
     setError("");
     const quantity = Number(form.quantity);
@@ -255,31 +275,81 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
       setError(cause.message);
       return;
     }
-
-    const inventory = inventories[form.section];
-    const updatedRows = inventory.rows.map((item) =>
-      idFor(item) === idFor(selectedItem) ? updatedItem : item,
-    );
-    inventory.setRows(updatedRows);
-    persistInventoryRows(form.section, stockMonth, updatedRows);
-
-    const nextMovements = [transaction, ...movements];
-    setMovements(nextMovements);
-    try {
-      window.localStorage.setItem(
-        sampleStockMovementsKey,
-        JSON.stringify(nextMovements),
-      );
-    } catch {
-      /* Keep the updated inventory usable if storage is full. */
+    if (!selectedItem.lotId) {
+      setError("This item has no saved lot in the database yet. Add it through Regular Inventory first.");
+      return;
     }
-    window.dispatchEvent(new CustomEvent(sampleStockMovementsEvent));
+    try {
+      await requestJson("/api/inventory/movements.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({
+          section: form.section,
+          lotId: selectedItem.lotId,
+          type: form.type,
+          date: form.date,
+          quantity,
+          party: form.party.trim(),
+          reference: form.reference.trim(),
+          remarks: form.remarks.trim(),
+        }),
+      });
+      const [inventoryResult, movementResult] = await Promise.all([
+        requestJson(`/api/inventory/index.php?section=${form.section}&month=${encodeURIComponent(stockMonth)}`),
+        requestJson(`/api/inventory/movements.php?section=${form.section}&month=${encodeURIComponent(stockMonth)}`),
+      ]);
+      inventories[form.section].setRows(mapRegularDatabaseRows(inventoryResult.rows, stockMonth));
+      setMovements((current) => [
+        ...current.filter((movement) => movement.section !== form.section),
+        ...movementResult.rows,
+      ]);
+      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
+    } catch (cause) {
+      setError(cause.message);
+      return;
+    }
     setForm((current) => ({
       ...current,
       quantity: "",
       reference: "",
       remarks: "",
     }));
+  }
+
+  async function reverseMovement(movement) {
+    const reason = window.prompt(
+      `Reason for voiding this ${movement.type === "in" ? "stock-in" : "stock-out"} of ${movement.quantity} for ${movement.itemName}:`,
+    );
+    if (reason === null) return;
+    if (!reason.trim()) {
+      setError("Enter a reason before reversing a movement.");
+      return;
+    }
+    setError("");
+    try {
+      await requestJson("/api/inventory/void-movement.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ id: movement.id, reason: reason.trim() }),
+      });
+      const [inventoryResult, ...movementResults] = await Promise.all([
+        requestJson(`/api/inventory/index.php?section=${movement.section}&month=${encodeURIComponent(stockMonth)}`),
+        ...sections.map((section) => requestJson(
+          `/api/inventory/movements.php?section=${section.id}&month=${encodeURIComponent(stockMonth)}`,
+        )),
+      ]);
+      inventories[movement.section].setRows(mapRegularDatabaseRows(inventoryResult.rows, stockMonth));
+      setMovements(movementResults.flatMap((result) => result.rows));
+      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
+    } catch (cause) {
+      setError(cause.message);
+    }
   }
 
   return (
@@ -293,8 +363,9 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
             <span className="ledger-kicker">E-STOCK / TRANSACTIONS</span>
             <h2 id="stock-movements-title">Stock Movements</h2>
             <p>
-              Record stock received or issued and update the matching inventory
-              and Stock Card.
+              {loading
+                ? "Loading database movements…"
+                : "Record stock received or issued and update the matching inventory and Stock Card."}
             </p>
           </div>
           <label className="stock-movements-period">
@@ -418,6 +489,7 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
                 <th>Supplier / Office</th>
                 <th>Reference</th>
                 <th>Remarks</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -442,11 +514,20 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
                     <td>{movement.party}</td>
                     <td>{movement.reference || "—"}</td>
                     <td>{movement.remarks || "—"}</td>
+                    <td>
+                      <button
+                        className="stock-movement-reverse-button"
+                        type="button"
+                        onClick={() => reverseMovement(movement)}
+                      >
+                        Void movement
+                      </button>
+                    </td>
                   </tr>
                 ))
               ) : (
                 <tr>
-                  <td className="stock-movements-empty" colSpan="8">
+                  <td className="stock-movements-empty" colSpan="9">
                     No stock movements for this month.
                   </td>
                 </tr>
@@ -455,8 +536,11 @@ export default function StockMovements({ stockMonth, onStockMonthChange }) {
           </table>
         </div>
         <footer className="stock-movements-footer">
-          Sample data is saved in this browser and is not connected to a
-          database.
+          {loading
+            ? "Loading inventory and movement history from MySQL…"
+            : databaseLoaded
+              ? "Live data · inventory and movement history loaded from MySQL."
+              : "Database data could not be loaded. Check the connection and try again."}
         </footer>
       </section>
     </div>

@@ -1,0 +1,14 @@
+.account-settings-card { width: min(620px, 100%); padding: 22px; border: 1px solid #e6ebe7; border-radius: 12px; background: #fff; }
+.account-role-summary { display: flex; align-items: center; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid #edf1ee; }
+.account-role-avatar { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 50%; background: #edf6ef; color: #176345; font-size: 16px; font-weight: 800; }
+.account-role-summary > div { display: grid; gap: 4px; }
+.account-role-summary strong { color: #2b4134; font-size: 13px; }
+.account-role-summary span:not(.account-role-avatar) { color: #87938b; font-size: 10px; }
+.account-settings-form { gap: 12px; }
+.account-settings-form input[readonly] { background: #f4f7f5; color: #64746a; cursor: default; }
+.account-position-note { margin: -5px 0 2px; color: #87938b; font-size: 10px; line-height: 1.5; }
+.account-password-divider { display: grid; gap: 5px; margin-top: 5px; padding-top: 15px; border-top: 1px solid #edf1ee; }
+.account-password-divider strong { color: #3e5546; font-size: 12px; }
+.account-password-divider span { color: #87938b; font-size: 10px; }
+.account-settings-success { margin: 0; color: #26734f; font-size: 11px; }
+.account-settings-form .add-user-button:disabled { cursor: wait; opacity: .65; }

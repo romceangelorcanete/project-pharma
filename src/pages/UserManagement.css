@@ -42,6 +42,12 @@
 .user-form { display: grid; gap: 13px; margin-top: 17px; }
 .user-form > label:not(.user-active-toggle) { display: grid; gap: 6px; color: #4e6255; font-size: 10px; font-weight: 700; }
 .user-form input:not([type="checkbox"]), .user-form select { width: 100%; min-height: 40px; padding: 0 11px; border: 1px solid #dce5df; border-radius: 7px; background: #fbfdfb; color: #32463a; font-size: 11px; }
+.user-form select { padding-right: 36px; appearance: none; background-color: #fbfdfb; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3 3.5-3' fill='none' stroke='%236d8375' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; cursor: pointer; }
+.user-password-field { position: relative; }
+.user-password-field input { padding-right: 58px !important; }
+.user-password-visibility { position: absolute; top: 50%; right: 7px; min-width: 43px; padding: 6px; transform: translateY(-50%); border: 0; border-radius: 5px; background: transparent; color: #397b5e; font-size: 10px; font-weight: 750; cursor: pointer; }
+.user-password-visibility:hover { background: #edf6ef; }
+.user-password-visibility:focus-visible { outline: 2px solid #31825d; outline-offset: 1px; }
 .user-active-toggle { display: flex; align-items: center; gap: 8px; color: #566a5c; font-size: 11px; }
 .user-form-error { margin: 0; color: #ad493e; font-size: 10px; }
 .user-form-note { margin: 0; color: #89958d; font-size: 9px; }

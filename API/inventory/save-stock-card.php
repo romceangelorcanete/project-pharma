@@ -1,0 +1,290 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../bootstrap.php';
+api_require_method('POST');
+$user = api_require_roles(['admin', 'pharmacist']);
+api_require_csrf();
+$body = api_json_body();
+$sections = ['regular' => 'Regular', 'donation' => 'Donation', 'mhmap' => 'MHMAP'];
+$sectionKey = strtolower(trim(is_string($body['section'] ?? null) ? $body['section'] : ''));
+$itemId = filter_var($body['itemId'] ?? null, FILTER_VALIDATE_INT);
+$lotId = filter_var($body['lotId'] ?? null, FILTER_VALIDATE_INT);
+$month = trim(is_string($body['month'] ?? null) ? $body['month'] : '');
+$beginning = $body['beginningBalance'] ?? null;
+$entries = $body['entries'] ?? null;
+$knownIds = $body['knownMovementIds'] ?? [];
+
+if (!isset($sections[$sectionKey]) || $itemId === false || $itemId < 1 || $lotId === false || $lotId < 1) {
+    api_json(422, ['error' => 'A saved item and lot are required for this Stock Card.']);
+}
+if (!preg_match('/^(\d{4})-(0[1-9]|1[0-2])$/', $month, $monthParts)) {
+    api_json(422, ['error' => 'Month must use YYYY-MM format.']);
+}
+if (!is_numeric($beginning) || !is_finite((float) $beginning) || (float) $beginning < 0 || !is_array($entries) || count($entries) > 1000 || !is_array($knownIds)) {
+    api_json(422, ['error' => 'Check the Stock Card beginning balance and entries.']);
+}
+
+$startDate = $month . '-01';
+$endDate = (new DateTimeImmutable($startDate))->modify('+1 month')->format('Y-m-d');
+$year = (int) $monthParts[1];
+$monthNumber = (int) $monthParts[2];
+$normalized = [];
+$submittedIds = [];
+foreach ($entries as $entry) {
+    if (!is_array($entry)) api_json(422, ['error' => 'A Stock Card row is invalid.']);
+    $date = trim(is_string($entry['date'] ?? null) ? $entry['date'] : '');
+    $receipt = $entry['receipt'] ?? 0;
+    $issue = $entry['issue'] ?? 0;
+    $id = filter_var($entry['movementId'] ?? null, FILTER_VALIDATE_INT);
+    $id = ($id === false || $id === null || $id < 1) ? null : $id;
+    $reference = trim(is_string($entry['reference'] ?? null) ? $entry['reference'] : '');
+    $party = trim(is_string($entry['party'] ?? null) ? $entry['party'] : '');
+    $office = trim(is_string($entry['office'] ?? null) ? $entry['office'] : '');
+    $remarks = trim(is_string($entry['remarks'] ?? null) ? $entry['remarks'] : '');
+    $days = trim(is_string($entry['days'] ?? null) ? $entry['days'] : '');
+    if ((!is_numeric($receipt) || !is_finite((float) $receipt) || (float) $receipt < 0)
+        || (!is_numeric($issue) || !is_finite((float) $issue) || (float) $issue < 0)
+        || mb_strlen($reference) > 100 || mb_strlen($party) > 150 || mb_strlen($office) > 150
+        || mb_strlen($remarks) > 5000 || mb_strlen($days) > 50) {
+        api_json(422, ['error' => 'A Stock Card row has invalid quantities or text that is too long.']);
+    }
+    $receipt = (float) $receipt;
+    $issue = (float) $issue;
+    if ($receipt > 0 && $issue > 0) api_json(422, ['error' => 'A row cannot contain both a receipt and an issuance.']);
+    if ($receipt === 0.0 && $issue === 0.0) continue;
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
+        || substr($date, 0, 7) !== $month
+        || !checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4))) {
+        api_json(422, ['error' => 'Every Stock Card transaction needs a valid date in the selected month.']);
+    }
+    if ($id !== null) {
+        if (isset($submittedIds[$id])) api_json(422, ['error' => 'A movement appears more than once on the Stock Card.']);
+        $submittedIds[$id] = true;
+    }
+    $normalized[] = [
+        'movementId' => $id,
+        'date' => $date,
+        'type' => $receipt > 0 ? 'in' : 'out',
+        'quantity' => $receipt > 0 ? $receipt : $issue,
+        'counterparty' => $receipt > 0 ? $party : ($office !== '' ? $office : $party),
+        'reference' => $reference,
+        'remarks' => $remarks,
+        'days' => $days,
+    ];
+}
+
+$known = [];
+foreach ($knownIds as $knownId) {
+    $validId = filter_var($knownId, FILTER_VALIDATE_INT);
+    if ($validId === false || $validId < 1) api_json(422, ['error' => 'The Stock Card contains an invalid saved movement.']);
+    $known[$validId] = true;
+}
+foreach ($submittedIds as $id => $_) {
+    if (!isset($known[$id])) api_json(422, ['error' => 'Refresh the Stock Card before saving newer movement changes.']);
+}
+
+$connection = api_db();
+try {
+    $connection->beginTransaction();
+    $lotQuery = $connection->prepare(
+        'SELECT l.lot_id, i.item_id, s.stock_type_id, s.name AS section
+         FROM item_lots l JOIN items i ON i.item_id = l.item_id
+         JOIN stock_types s ON s.stock_type_id = i.stock_type_id
+         WHERE l.lot_id = :lot_id AND i.item_id = :item_id
+           AND l.is_active = 1 AND i.is_active = 1 FOR UPDATE'
+    );
+    $lotQuery->execute(['lot_id' => $lotId, 'item_id' => $itemId]);
+    $lot = $lotQuery->fetch();
+    if (!$lot || $lot['section'] !== $sections[$sectionKey]) {
+        $connection->rollBack();
+        api_json(404, ['error' => 'The item lot was not found in that section.']);
+    }
+
+    $laterSnapshot = $connection->prepare(
+        'SELECT 1 FROM monthly_balances WHERE lot_id = :lot_id
+         AND (year > :year OR (year = :same_year AND month > :month)) LIMIT 1'
+    );
+    $laterSnapshot->execute(['lot_id' => $lotId, 'year' => $year, 'same_year' => $year, 'month' => $monthNumber]);
+    if ($laterSnapshot->fetchColumn()) {
+        $connection->rollBack();
+        api_json(409, ['error' => 'A later monthly balance has already been saved. Update the latest Stock Card period to keep carry-forward balances accurate.']);
+    }
+
+    $priorSnapshotQuery = $connection->prepare(
+        'SELECT year, month, beginning_balance FROM monthly_balances
+         WHERE lot_id = :lot_id AND (year < :year OR (year = :same_year AND month < :month))
+         ORDER BY year DESC, month DESC LIMIT 1'
+    );
+    $priorSnapshotQuery->execute(['lot_id' => $lotId, 'year' => $year, 'same_year' => $year, 'month' => $monthNumber]);
+    $priorSnapshot = $priorSnapshotQuery->fetch();
+    $priorStart = $priorSnapshot
+        ? sprintf('%04d-%02d-01', (int) $priorSnapshot['year'], (int) $priorSnapshot['month'])
+        : null;
+    $historicalBalance = $priorSnapshot ? (float) $priorSnapshot['beginning_balance'] : 0.0;
+    if ($priorStart !== null) {
+        $historicalQuery = $connection->prepare(
+            'SELECT movement_type, quantity FROM stock_movements
+             WHERE lot_id = :lot_id AND movement_date >= :start_date AND movement_date < :end_date
+               AND voided_at IS NULL ORDER BY movement_date, movement_id'
+        );
+        $historicalQuery->execute(['lot_id' => $lotId, 'start_date' => $priorStart, 'end_date' => $startDate]);
+        foreach ($historicalQuery->fetchAll() as $historical) {
+            $historicalBalance += in_array($historical['movement_type'], ['in', 'adjustment_in'], true)
+                ? (float) $historical['quantity'] : -(float) $historical['quantity'];
+        }
+    }
+    $currentMonthBalance = $connection->prepare(
+        'SELECT beginning_balance FROM monthly_balances WHERE lot_id = :lot_id AND year = :year AND month = :month'
+    );
+    $currentMonthBalance->execute(['lot_id' => $lotId, 'year' => $year, 'month' => $monthNumber]);
+    $savedCurrentBalance = $currentMonthBalance->fetchColumn();
+    if ($priorSnapshot && abs((float) $beginning - $historicalBalance) > 0.0005) {
+        $connection->rollBack();
+        api_json(409, ['error' => 'This is a carry-forward month. Its beginning balance must match the previous month’s saved ending balance.']);
+    }
+
+    $existingQuery = $connection->prepare(
+        'SELECT movement_id, movement_type, movement_date, quantity, counterparty,
+                reference, remarks, days_to_consume
+         FROM stock_movements WHERE lot_id = :lot_id AND movement_date >= :start_date
+           AND movement_date < :end_date AND voided_at IS NULL
+         ORDER BY movement_date, movement_id FOR UPDATE'
+    );
+    $existingQuery->execute(['lot_id' => $lotId, 'start_date' => $startDate, 'end_date' => $endDate]);
+    $existingRows = $existingQuery->fetchAll();
+    $existingById = [];
+    foreach ($existingRows as $existing) $existingById[(int) $existing['movement_id']] = $existing;
+    foreach ($known as $id => $_) {
+        if (!isset($existingById[$id])) {
+            $connection->rollBack();
+            api_json(409, ['error' => 'A saved movement changed since this Stock Card was opened. Refresh and try again.']);
+        }
+    }
+    foreach ($normalized as $entry) {
+        if ($entry['movementId'] !== null && !isset($existingById[$entry['movementId']])) {
+            $connection->rollBack();
+            api_json(409, ['error' => 'A Stock Card movement does not belong to this item and month.']);
+        }
+    }
+
+    $audit = $connection->prepare(
+        'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, before_data, after_data)
+         VALUES (:user_id, :action, :entity_type, :entity_id, :before_data, :after_data)'
+    );
+    $retained = [];
+    foreach ($normalized as $entry) {
+        if ($entry['movementId'] === null) {
+            $insert = $connection->prepare(
+                'INSERT INTO stock_movements
+                   (lot_id, movement_type, movement_date, quantity, counterparty, reference, remarks, days_to_consume, recorded_by)
+                 VALUES (:lot_id, :movement_type, :movement_date, :quantity, :counterparty, :reference, :remarks, :days_to_consume, :recorded_by)'
+            );
+            $insert->execute([
+                'lot_id' => $lotId, 'movement_type' => $entry['type'], 'movement_date' => $entry['date'],
+                'quantity' => $entry['quantity'], 'counterparty' => $entry['counterparty'] ?: null,
+                'reference' => $entry['reference'] ?: null, 'remarks' => $entry['remarks'] ?: null,
+                'days_to_consume' => $entry['days'] ?: null, 'recorded_by' => $user['id'],
+            ]);
+            $newId = (int) $connection->lastInsertId();
+            $retained[$newId] = true;
+            $audit->execute([
+                'user_id' => $user['id'], 'action' => 'stock.' . $entry['type'],
+                'entity_type' => 'stock_movement', 'entity_id' => $newId, 'before_data' => null,
+                'after_data' => json_encode($entry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            ]);
+            continue;
+        }
+        $id = $entry['movementId'];
+        $retained[$id] = true;
+        $old = $existingById[$id];
+        $update = $connection->prepare(
+            'UPDATE stock_movements SET movement_type = :movement_type, movement_date = :movement_date,
+                quantity = :quantity, counterparty = :counterparty, reference = :reference,
+                remarks = :remarks, days_to_consume = :days_to_consume
+             WHERE movement_id = :movement_id'
+        );
+        $update->execute([
+            'movement_type' => $entry['type'], 'movement_date' => $entry['date'], 'quantity' => $entry['quantity'],
+            'counterparty' => $entry['counterparty'] ?: null, 'reference' => $entry['reference'] ?: null,
+            'remarks' => $entry['remarks'] ?: null, 'days_to_consume' => $entry['days'] ?: null, 'movement_id' => $id,
+        ]);
+        $audit->execute([
+            'user_id' => $user['id'], 'action' => 'stock_card.movement_updated',
+            'entity_type' => 'stock_movement', 'entity_id' => $id,
+            'before_data' => json_encode($old, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'after_data' => json_encode($entry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        ]);
+    }
+
+    $void = $connection->prepare(
+        'UPDATE stock_movements SET voided_at = NOW(), voided_by = :user_id,
+            void_reason = :reason WHERE movement_id = :movement_id AND voided_at IS NULL'
+    );
+    foreach ($known as $id => $_) {
+        if (isset($retained[$id])) continue;
+        $old = $existingById[$id];
+        $void->execute(['user_id' => $user['id'], 'reason' => 'Removed from Stock Card', 'movement_id' => $id]);
+        $audit->execute([
+            'user_id' => $user['id'], 'action' => 'stock_card.movement_removed',
+            'entity_type' => 'stock_movement', 'entity_id' => $id,
+            'before_data' => json_encode($old, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            'after_data' => json_encode(['voided' => true, 'reason' => 'Removed from Stock Card'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        ]);
+    }
+
+    $saveBeginning = $connection->prepare(
+        'INSERT INTO monthly_balances (lot_id, year, month, beginning_balance, recorded_by)
+         VALUES (:lot_id, :year, :month, :beginning_balance, :recorded_by)
+         ON DUPLICATE KEY UPDATE beginning_balance = VALUES(beginning_balance), recorded_by = VALUES(recorded_by)'
+    );
+    $saveBeginning->execute([
+        'lot_id' => $lotId, 'year' => $year, 'month' => $monthNumber,
+        'beginning_balance' => (float) $beginning, 'recorded_by' => $user['id'],
+    ]);
+
+    $finalRowsQuery = $connection->prepare(
+        'SELECT movement_type, movement_date, quantity FROM stock_movements
+         WHERE lot_id = :lot_id AND movement_date >= :start_date AND movement_date < :end_date
+           AND voided_at IS NULL ORDER BY movement_date, movement_id'
+    );
+    $finalRowsQuery->execute(['lot_id' => $lotId, 'start_date' => $startDate, 'end_date' => $endDate]);
+    $balance = (float) $beginning;
+    foreach ($finalRowsQuery->fetchAll() as $movement) {
+        $balance += in_array($movement['movement_type'], ['in', 'adjustment_in'], true)
+            ? (float) $movement['quantity'] : -(float) $movement['quantity'];
+        if ($balance < -0.0005) {
+            $connection->rollBack();
+            api_json(409, ['error' => 'These Stock Card changes would make the stock balance negative. Correct the entries and try again.']);
+        }
+    }
+    $futureRowsQuery = $connection->prepare(
+        'SELECT movement_type, movement_date, quantity FROM stock_movements
+         WHERE lot_id = :lot_id AND movement_date >= :end_date AND voided_at IS NULL
+         ORDER BY movement_date, movement_id'
+    );
+    $futureRowsQuery->execute(['lot_id' => $lotId, 'end_date' => $endDate]);
+    foreach ($futureRowsQuery->fetchAll() as $futureMovement) {
+        $balance += in_array($futureMovement['movement_type'], ['in', 'adjustment_in'], true)
+            ? (float) $futureMovement['quantity'] : -(float) $futureMovement['quantity'];
+        if ($balance < -0.0005) {
+            $connection->rollBack();
+            api_json(409, [
+                'error' => 'These Stock Card changes would make the balance negative on '
+                    . $futureMovement['movement_date'] . '. Correct the later movements first.',
+            ]);
+        }
+    }
+    $audit->execute([
+        'user_id' => $user['id'], 'action' => 'stock_card.saved', 'entity_type' => 'monthly_balance',
+        'entity_id' => $lotId, 'before_data' => json_encode(['beginningBalance' => $savedCurrentBalance === false ? $historicalBalance : (float) $savedCurrentBalance], JSON_THROW_ON_ERROR),
+        'after_data' => json_encode(['month' => $month, 'beginningBalance' => (float) $beginning, 'endingBalance' => $balance], JSON_THROW_ON_ERROR),
+    ]);
+    $connection->commit();
+} catch (PDOException $error) {
+    if ($connection->inTransaction()) $connection->rollBack();
+    error_log('Stock Card save failed: ' . $error->getMessage());
+    api_json(500, ['error' => 'Could not save the Stock Card to the database.']);
+}
+
+api_json(200, ['saved' => true, 'section' => $sectionKey, 'month' => $month, 'endingBalance' => $balance]);

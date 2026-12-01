@@ -309,6 +309,64 @@ function hideOutOfMonthDayColumns(xml, firstDayColumn, daysInMonth) {
   })
 }
 
+function widenQuantityDayColumns(xml, rows, firstDayColumn, daysInMonth) {
+  const requiredWidths = new Map()
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const largestValue = Math.max(
+      0,
+      ...rows.map((item) => Math.abs(Number(item.daily?.[day]) || 0)),
+    )
+    const digitCount = String(Math.trunc(largestValue)).length
+    if (digitCount > 3) requiredWidths.set(firstDayColumn + day - 1, digitCount + 3)
+  }
+  if (!requiredWidths.size) return xml
+
+  return xml.replace(/<cols\b[^>]*>[\s\S]*?<\/cols>/, (colsXml) => {
+    const parts = []
+    colsXml.replace(/<col\b[^>]*\/>/g, (columnXml) => {
+      const min = Number(columnXml.match(/\bmin="(\d+)"/)?.[1])
+      const max = Number(columnXml.match(/\bmax="(\d+)"/)?.[1])
+      if (!min || !max) {
+        parts.push(columnXml)
+        return columnXml
+      }
+      const affectedColumns = [...requiredWidths.keys()].filter((column) => column >= min && column <= max)
+      if (!affectedColumns.length) {
+        parts.push(columnXml)
+        return columnXml
+      }
+
+      const attributes = columnXml.match(/^<col\b([^>]*)\/>$/)?.[1] || ''
+      const segment = (start, end, width) => {
+        if (start > end) return
+        let next = attributes
+          .replace(/\s+min="\d+"/, '')
+          .replace(/\s+max="\d+"/, '')
+          .replace(/\s+width="[^"]*"/, '')
+          .replace(/\s+customWidth="[^"]*"/, '')
+        next += ` min="${start}" max="${end}"`
+        if (width) next += ` width="${width}" customWidth="1"`
+        else {
+          next += attributes.match(/\s+width="[^"]*"/)?.[0] || ''
+          next += attributes.match(/\s+customWidth="[^"]*"/)?.[0] || ''
+        }
+        parts.push(`<col${next}/>`)
+      }
+
+      let cursor = min
+      for (const column of affectedColumns.sort((a, b) => a - b)) {
+        segment(cursor, column - 1)
+        const currentWidth = Number(attributes.match(/\bwidth="([\d.]+)"/)?.[1]) || 0
+        segment(column, column, Math.max(currentWidth, requiredWidths.get(column)))
+        cursor = column + 1
+      }
+      segment(cursor, max)
+      return columnXml
+    })
+    return `<cols>${parts.join('')}</cols>`
+  })
+}
+
 function syncRegularEndingBalanceFormula(xml, rows) {
   const sharedRanges = []
   const cellPattern = /<c\b[^>]*\br="AR\d+"[^>]*>[\s\S]*?<f\b[^>]*>[\s\S]*?<\/f>[\s\S]*?<\/c>/g
@@ -449,6 +507,59 @@ function adjustInventoryReportRowHeights(xml, group) {
   })
 }
 
+function widenRpciUnitValueColumn(xml) {
+  return xml.replace(/<col\b[^>]*\/>/g, (columnXml) => {
+    const min = Number(columnXml.match(/\bmin="(\d+)"/)?.[1])
+    const max = Number(columnXml.match(/\bmax="(\d+)"/)?.[1])
+    if (min !== 6 || max !== 6) return columnXml
+    const width = Number(columnXml.match(/\bwidth="([\d.]+)"/)?.[1]) || 0
+    return width >= 20 ? columnXml : columnXml.replace(/\bwidth="[\d.]+"/, 'width="20"')
+  })
+}
+
+function adjustRpciColumnWidths(xml, rows) {
+  const minimumWidths = { C: 32, D: 12, E: 11, F: 15, G: 11, H: 11, I: 10, J: 10, K: 14, L: 16 }
+  const maximumWidths = { C: 60, D: 24, E: 18, F: 22, G: 16, H: 16, I: 14, J: 14, K: 18, L: 32 }
+  const maxLineLength = (value) => String(value ?? '')
+    .split(/\r?\n/)
+    .reduce((longest, line) => Math.max(longest, line.length), 0)
+  const contentWidths = { ...minimumWidths }
+  rows.forEach((item) => {
+    const price = Number(String(item?.price ?? '').replace(/[^\d.-]/g, ''))
+    const formattedPrice = Number.isFinite(price)
+      ? `₱${price.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : ''
+    const values = {
+      C: item?.name,
+      D: item?.stockNumber,
+      E: item?.unit,
+      F: formattedPrice,
+      G: item?.monthly,
+      H: item?.monthly,
+      K: deliveryDates(item?.deliveries),
+      L: deliveryQuantities(item?.deliveries),
+    }
+    Object.entries(values).forEach(([column, value]) => {
+      contentWidths[column] = Math.min(
+        maximumWidths[column],
+        Math.max(contentWidths[column], maxLineLength(value) + 2),
+      )
+    })
+  })
+
+  return xml.replace(/<col\b[^>]*\/>/g, (columnXml) => {
+    const min = Number(columnXml.match(/\bmin="(\d+)"/)?.[1])
+    const max = Number(columnXml.match(/\bmax="(\d+)"/)?.[1])
+    if (!Number.isFinite(min) || min !== max) return columnXml
+    const letter = excelColumn(min)
+    const desiredWidth = contentWidths[letter]
+    if (!desiredWidth) return columnXml
+    const currentWidth = Number(columnXml.match(/\bwidth="([\d.]+)"/)?.[1]) || 0
+    if (currentWidth >= desiredWidth) return columnXml
+    return columnXml.replace(/\bwidth="[\d.]+"/, `width="${desiredWidth}"`)
+  })
+}
+
 function rpciCellValues(item) {
   const deliveries = item?.deliveries || []
   const price = Number(String(item?.price ?? '').replace(/[^\d.-]/g, '')) || ''
@@ -505,12 +616,17 @@ function excelColumn(index) {
 }
 
 function regularCellValues(item, rowNumber, daysInMonth = 31) {
+  const formatPeso = (value) => {
+    if (value == null || String(value).trim() === '') return ''
+    const amount = Number(String(value).replace(/[^\d.-]/g, ''))
+    return Number.isFinite(amount) ? `₱${amount.toFixed(2)}` : ''
+  }
   const values = {
     A: item.no,
     B: item.name,
     C: item.unit,
-    D: Number(String(item.price ?? '').replace(/[^\d.-]/g, '')) || '',
-    E: Number(String(item.dpri ?? '').replace(/[^\d.-]/g, '')) || '',
+    D: formatPeso(item.price),
+    E: formatPeso(item.dpri),
     F: item.category,
     G: item.other,
     H: item.expiry,
@@ -665,15 +781,31 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
       uppercasePreparedBy: true,
       sectionTitles: [{ cell: 'A1061', value: 'DONATION' }],
     },
-    { file: 'xl/worksheets/sheet6.xml', rpciGroups: [{ startRow: 15, endRow: RPCI_SECTION_END_ROW, rows: regularRows }], preparedByCell: 'C1076', preparedByPositionCell: 'C1077', rpcIPositionTitleCase: true },
+    {
+      file: 'xl/worksheets/sheet6.xml',
+      rpciGroups: [{ startRow: 15, endRow: RPCI_SECTION_END_ROW, rows: regularRows }],
+      rpciAsOfCell: 'B6',
+      preparedByCell: 'C1076',
+      preparedByPositionCell: 'C1077',
+      notedByCell: 'G1076',
+      notedByPositionCell: 'G1077',
+      notedBy: 'Jeremie V. Villanueva-San Juan, RPh',
+      notedByPosition: 'Pharmacist III',
+      rpcIPositionTitleCase: true,
+    },
     {
       file: 'xl/worksheets/sheet7.xml',
       rpciGroups: [
         { startRow: 15, endRow: RPCI_SECTION_END_ROW, rows: donationRows },
         { startRow: RPCI_MHMAP_START_ROW, endRow: RPCI_MHMAP_END_ROW, rows: mhmapRows },
       ],
+      rpciAsOfCell: 'B6',
       preparedByCell: 'C2137',
       preparedByPositionCell: 'C2138',
+      notedByCell: 'G2137',
+      notedByPositionCell: 'G2138',
+      notedBy: 'Jeremie V. Villanueva-San Juan, RPh',
+      notedByPosition: 'Pharmacist III',
       rpcIPositionTitleCase: true,
     },
     {
@@ -711,6 +843,9 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
       const updates = new Map()
       for (const group of sheet.rpciGroups) {
         xml = hideUnusedReportRows(xml, group.startRow, group.endRow, group.rows.length)
+        // RPCI remarks can contain several delivery dates and quantities.
+        // Grow the whole worksheet row so every line stays inside its bordered cells.
+        xml = adjustInventoryReportRowHeights(xml, group)
         for (let row = group.startRow; row <= group.endRow; row += 1) {
           const item = group.rows[row - group.startRow]
           const values = rpciCellValues(item)
@@ -719,6 +854,7 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
           })
         }
       }
+      xml = widenRpciUnitValueColumn(xml)
       xml = applyCellUpdates(xml, updates, true)
     }
     if (sheet.monthTitleCell) {
@@ -735,12 +871,18 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
           xml = setCell(xml, `${excelColumn(sheet.weeklyHeaderStartColumn + index)}2`, label)
         })
       }
+      xml = widenQuantityDayColumns(xml, sheet.rows, sheet.dayHeaderStartColumn, daysInMonth)
     }
     if (sheet.reportTitleCell) {
       const [year, month] = stockMonth.split('-').map(Number)
       const monthLabel = new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long' }).toUpperCase()
       const lastDay = new Date(year, month, 0).getDate()
       xml = setCell(xml, sheet.reportTitleCell, `INVENTORY REPORT ${monthLabel} ${lastDay}, ${year} 11:59PM`)
+    }
+    if (sheet.rpciAsOfCell) {
+      const monthLabel = new Date(stockYear, stockMonthNumber - 1, 1)
+        .toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+      xml = setCell(xml, sheet.rpciAsOfCell, `As of ${monthLabel}`)
     }
     sheet.sectionTitles?.forEach(({ cell, value }) => {
       xml = setCell(xml, cell, value)
@@ -755,6 +897,8 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
       : sheet.rpcIPositionTitleCase ? formatRpcPosition(preparedByPosition) : preparedByPosition
     if (sheet.preparedByCell) xml = setCell(xml, sheet.preparedByCell, sheetPreparedBy)
     if (sheet.preparedByPositionCell) xml = setCell(xml, sheet.preparedByPositionCell, sheetPreparedByPosition)
+    if (sheet.notedByCell) xml = setCell(xml, sheet.notedByCell, sheet.notedBy)
+    if (sheet.notedByPositionCell) xml = setCell(xml, sheet.notedByPositionCell, sheet.notedByPosition)
     const groups = sheet.groups || (sheet.rows ? [{ rows: sheet.rows, startRow: sheet.startRow || 3 }] : [])
     const cellUpdates = new Map()
     groups.forEach((group) => {
