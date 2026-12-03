@@ -188,6 +188,25 @@ function applyCellUpdates(xml, updates, replaceFormulas = false) {
   return xml
 }
 
+function clearSharedFormulaGroups(xml) {
+  const sharedIndexes = new Set()
+  const cellPattern = /<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/g
+  for (const match of xml.matchAll(cellPattern)) {
+    const sharedIndex = match[0].match(/<f\b[^>]*\bt="shared"[^>]*\bsi="(\d+)"/)?.[1]
+    if (sharedIndex) sharedIndexes.add(sharedIndex)
+  }
+  if (!sharedIndexes.size) return xml
+
+  return xml.replace(cellPattern, (cell) => {
+    const sharedIndex = cell.match(/<f\b[^>]*\bt="shared"[^>]*\bsi="(\d+)"/)?.[1]
+    if (!sharedIndex || !sharedIndexes.has(sharedIndex)) return cell
+    const reference = cell.match(/\br="([A-Z]+\d+)"/)?.[1]
+    if (!reference) return cell
+    const style = cell.match(/\bs="(\d+)"/)?.[1]
+    return `<c r="${reference}"${style ? ` s="${style}"` : ''}/>`
+  })
+}
+
 function clearReferenceErrors(xml) {
   const cellPattern = /<c\b[^>]*\/>|<c\b[^>]*>[\s\S]*?<\/c>/g
   const brokenSharedGroups = new Set()
@@ -221,7 +240,7 @@ const inventoryReportGroups = (regularRows, donationRows, mhmapRows) => [
 
 function inventoryReportCellValues(item, rowNumber) {
   const ending = Number(item.ending ?? item.beginning ?? 0)
-  const status = ending <= 0 ? 'OUT OF STOCK' : ending <= 10 ? 'CRITICAL STOCK' : 'IN STOCK'
+  const status = ending <= 0 ? 'OUT OF STOCK' : ending < 100 ? 'CRITICAL STOCK' : 'IN STOCK'
   const values = {
     A: item.no ?? '',
     B: item.name || '',
@@ -669,7 +688,7 @@ function monthlyCellValues(item, rowNumber, stockMonth, averageMonths = 12, cons
     const column = excelColumn(monthNumber + 2)
     if (!hasYearData) values[column] = ''
     else if (Array.isArray(item.monthlyByMonth)) values[column] = item.monthlyByMonth[monthNumber - 1] || ''
-    else if (monthNumber === month) values[column] = consumption
+    else values[column] = monthNumber === month ? consumption : ''
   }
   return Object.entries(values).map(([column, value]) => [`${column}${rowNumber}`, value])
 }
@@ -767,11 +786,12 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
     workbookEntry.updatedText = workbookXml
   }
   const sheets = [
-    { file: 'xl/worksheets/sheet1.xml', rows: regularRows, map: (item, row) => regularCellValues(item, row, daysInMonth), monthTitleCell: 'M1', dayHeaderStartColumn: 13, weeklyHeaderStartColumn: 46, dataStartRow: 3, inventoryHelperRows: regularRows, regularEndingRows: regularRows },
-    { file: 'xl/worksheets/sheet2.xml', rows: donationRows, map: (item, row) => stockCellValues(item, row, daysInMonth), monthTitleCell: 'H1', dayHeaderStartColumn: 8, weeklyHeaderStartColumn: 41, dataStartRow: 3, inventoryHelperRows: donationRows },
-    { file: 'xl/worksheets/sheet3.xml', rows: mhmapRows, map: (item, row) => stockCellValues(item, row, daysInMonth), monthTitleCell: 'H1', dayHeaderStartColumn: 8, weeklyHeaderStartColumn: 41, dataStartRow: 3, inventoryHelperRows: mhmapRows },
+    { file: 'xl/worksheets/sheet1.xml', rows: regularRows, map: (item, row) => regularCellValues(item, row, daysInMonth), monthTitleCell: 'M1', dayHeaderStartColumn: 13, weeklyHeaderStartColumn: 46, dataStartRow: 3, inventoryHelperRows: regularRows, regularEndingRows: regularRows, replaceGroupFormulas: true },
+    { file: 'xl/worksheets/sheet2.xml', rows: donationRows, map: (item, row) => stockCellValues(item, row, daysInMonth), monthTitleCell: 'H1', dayHeaderStartColumn: 8, weeklyHeaderStartColumn: 41, dataStartRow: 3, inventoryHelperRows: donationRows, clearSharedFormulas: true, replaceGroupFormulas: true },
+    { file: 'xl/worksheets/sheet3.xml', rows: mhmapRows, map: (item, row) => stockCellValues(item, row, daysInMonth), monthTitleCell: 'H1', dayHeaderStartColumn: 8, weeklyHeaderStartColumn: 41, dataStartRow: 3, inventoryHelperRows: mhmapRows, clearSharedFormulas: true, replaceGroupFormulas: true },
     {
       file: 'xl/worksheets/sheet5.xml',
+      clearSharedFormulas: true,
       reportGroups: inventoryReportGroups(regularRows, donationRows, mhmapRows),
       reportWeekHeaderRows: [3, 1062, 2121],
       clearReferenceErrors: true,
@@ -810,6 +830,7 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
     },
     {
       file: 'xl/worksheets/sheet4.xml',
+      replaceGroupFormulas: true,
       groups: [
         { rows: monthlyConsumptionRows?.regular || regularRows, startRow: 4, endRow: 1060, averageMonths: 9 },
         { rows: monthlyConsumptionRows?.donation || donationRows, startRow: 1063, endRow: 2119, averageMonths: 8 },
@@ -818,7 +839,6 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
       map: (item, row) => monthlyCellValues(item, row, stockMonth),
     },
   ]
-
   for (const sheet of sheets) {
     const entry = entries.find((candidate) => candidate.name === sheet.file)
     if (!entry) throw new Error(`Walang worksheet sa template: ${sheet.file}`)
@@ -839,6 +859,7 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
       })
     }
     if (sheet.clearReferenceErrors) xml = clearReferenceErrors(xml)
+    if (sheet.clearSharedFormulas) xml = clearSharedFormulaGroups(xml)
     if (sheet.rpciGroups) {
       const updates = new Map()
       for (const group of sheet.rpciGroups) {
@@ -923,13 +944,13 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
       const directReportUpdates = new Map()
       const calculatedReportUpdates = new Map()
       cellUpdates.forEach((value, reference) => {
-        if (/^(?:[A-F]|P)\d+$/.test(reference)) directReportUpdates.set(reference, value)
+        if (/^(?:[A-F]|O|P)\d+$/.test(reference)) directReportUpdates.set(reference, value)
         else calculatedReportUpdates.set(reference, value)
       })
       xml = applyCellUpdates(xml, directReportUpdates, true)
       xml = applyCellUpdates(xml, calculatedReportUpdates)
     } else {
-      xml = applyCellUpdates(xml, cellUpdates)
+      xml = applyCellUpdates(xml, cellUpdates, Boolean(sheet.replaceGroupFormulas))
     }
     if (sheet.inventoryHelperRows) {
       const helperUpdates = new Map()

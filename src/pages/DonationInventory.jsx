@@ -555,6 +555,7 @@ export default function DonationInventory({
               preparedByPosition={preparedByPosition}
               activeSheet={inventoryType}
               stockMonth={stockMonth}
+              disabled={databaseLoading}
             />
             <button
               className="regular-add-item-button"
@@ -623,19 +624,23 @@ export default function DonationInventory({
           <span>↔</span> Swipe or scroll horizontally to view all stock-card
           columns
         </div>
-        {visibleRows.length === 0 && (
+        {!databaseLoading && visibleRows.length === 0 && (
           <p className="regular-empty-results">
             No items match your search or filters.
           </p>
         )}
-        <MonthlyStockCard
-          rows={visibleRows}
-          periodLabels={weeklyRanges}
-          stockMonth={stockMonth}
-          monthLabel={monthLabel}
-          onItemClick={beginEditItem}
-          onStockMonthChange={onStockMonthChange}
-        />
+        {databaseLoading ? (
+          <p className="regular-empty-results" role="status">Loading database…</p>
+        ) : (
+          <MonthlyStockCard
+            rows={visibleRows}
+            periodLabels={weeklyRanges}
+            stockMonth={stockMonth}
+            monthLabel={monthLabel}
+            onItemClick={beginEditItem}
+            onStockMonthChange={onStockMonthChange}
+          />
+        )}
       </section>
 
       {itemFormOpen && (

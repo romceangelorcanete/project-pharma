@@ -129,12 +129,17 @@ export default function RPCIReport({
   onStockMonthChange,
   preparedBy: accountName = "",
   preparedByPosition: accountPosition = "",
+  databaseLoaded = true,
+  rows: liveRows,
+  mhmapRows: liveMhmapRows,
 }) {
   const isDonation = reportType === "donation";
   const section = isDonation ? "donation" : "regular";
   const fallbackRows = isDonation ? sampleDonationRows : sampleRegularRows;
-  const [rows] = useInventoryRows(section, fallbackRows, stockMonth);
-  const [mhmapRows] = useInventoryRows("mhmap", sampleMhmapRows, stockMonth);
+  const [storedRows] = useInventoryRows(section, fallbackRows, stockMonth);
+  const [storedMhmapRows] = useInventoryRows("mhmap", sampleMhmapRows, stockMonth);
+  const rows = liveRows ?? storedRows;
+  const mhmapRows = liveMhmapRows ?? storedMhmapRows;
   const [preparedBy, setPreparedBy] = useState(accountName);
   const [preparedByPosition, setPreparedByPosition] = useState(() =>
     formatRpcPosition(accountPosition),
@@ -156,7 +161,7 @@ export default function RPCIReport({
       window.removeEventListener("afterprint", restoreTitle);
     };
     window.addEventListener("afterprint", restoreTitle);
-    window.print();
+    if (databaseLoaded) window.print();
   }
 
   return (
@@ -170,7 +175,7 @@ export default function RPCIReport({
             <span className="ledger-kicker">
               E-STOCK / {isDonation ? "RPCI DONATION" : "RPCI REGULAR"}
             </span>
-            <p>Print preview · Sample data</p>
+            <p>Print preview · {databaseLoaded ? "Live database" : "Loading database"}</p>
           </div>
           <div className="rpci-toolbar-actions">
             <label>
@@ -184,6 +189,7 @@ export default function RPCIReport({
               className="rpci-print-button"
               type="button"
               onClick={printReport}
+              disabled={!databaseLoaded}
             >
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="M5 7V3h10v4M5 14H3V8h14v6h-2M5 11h10v6H5z" />
@@ -205,7 +211,7 @@ export default function RPCIReport({
             assumed such accountability on <span />.
           </p>
           <div className="rpci-table-wrap">
-            <RpciTable rows={rows} />
+            {databaseLoaded ? <RpciTable rows={rows} /> : <p role="status">Loading live inventory data…</p>}
           </div>
           {isDonation && (
             <section
@@ -214,7 +220,7 @@ export default function RPCIReport({
             >
               <h2>MENTAL HEALTH MEDICINES ACCESS PROGRAM (MHMAP)</h2>
               <div className="rpci-table-wrap">
-                <RpciTable rows={mhmapRows} />
+                {databaseLoaded ? <RpciTable rows={mhmapRows} /> : <p role="status">Loading live inventory data…</p>}
               </div>
             </section>
           )}

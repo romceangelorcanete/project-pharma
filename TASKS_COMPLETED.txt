@@ -3,7 +3,7 @@ Updated: December 2, 2026
 
 LATEST UPDATE - STOCK MOVEMENT TESTING AND EXCEL EXPORTS
 
-STATUS: IN PROGRESS - local testing is ongoing; the latest Excel export changes still need to be downloaded and checked on the laptop before this work is considered verified.
+STATUS: IN PROGRESS - regular stock card, Inventory Report, and RPCI exports were checked on the laptop. Stale month formulas and missing section rows were found in exports; fixes are in place and fresh exports still need user verification.
 
 Stock movement tests completed in the live MySQL database
 - Confirmed January 2027 had no movements and carried forward the Regular Sodium Chloride balance of 6.
@@ -15,8 +15,18 @@ Stock movement tests completed in the live MySQL database
 Excel export updates
 - RPCI Regular and Donation/MHMAP export sheets now set the "As of" title from the selected month instead of retaining the template's November 2026 title.
 - RPCI Excel Balance Per Card and On Hand Per Count are both mapped to Monthly Consumption, matching the supplied reference example.
+- Laptop export check: RPCI Regular title displayed "As of February 2027" and both quantity fields displayed 1, matching the monthly consumption sample.
+- Laptop export check: Inventory Report and Regular stock card sheet matched the app for February delivery, balance, monthly consumption, weekly quantity, and status.
+- Found stale template month values in the Monthly Consumption sheet: Donation showed old September/November values and total 10 while the app showed February 5; MHMAP export showed February 500 plus an old November 500, total 1,000, while the app showed total 500.
+- Found the root cause: old month cells in the Monthly Consumption template contain formulas, and the exporter was preserving those formulas instead of writing/clearing the current data. Updated this sheet to replace those stale month formulas and explicitly clear unselected months when only selected-month rows are supplied; total and average formulas remain available to recalculate.
+- Updated Regular, Donation, and MHMAP workbook exports to use current page rows, then fill any missing sections from locally saved rows or the matching live inventory API so the combined workbook is not missing the other sections.
+- Fixed the shared Export Excel button so exports from Regular, Donation, MHMAP, and Inventory Report derive the consumption year from the selected stock month and populate the Monthly Consumption sheet for all 12 months. It reuses the current selected-month rows, then reads other months from local inventory data or the matching inventory API. The Monthly Consumption page continues to pass its already-combined annual rows.
+- Pending user verification: download a fresh February 2027 workbook and confirm Donation total is 5 and MHMAP total is 500, matching the app; check Regular is unchanged.
+- Newly pending user verification: export from Regular (and then Donation, MHMAP, or Inventory Report) and confirm the embedded Monthly Consumption sheet has the same February values and totals as the Monthly Consumption page, rather than blank months or zero totals.
+- New export mismatch found from laptop screenshots: Donation and MHMAP stock card sheets retained template formulas in mapped cells, so their beginning balances exported as 0 and ending balances as -5/-500 even though the app and Inventory Report showed 100/105 and 1,000/600. Set the three stock card worksheets to replace mapped template formulas with current app row values; Regular's ending formula/cache is still rebuilt from its current values afterward.
+- RPCI export mapping remains section-specific: Regular uses regular rows; the Donation/MHMAP RPCI worksheet uses Donation rows in its Donation block and MHMAP rows in its MHMAP block, with delivery date and delivered quantity taken from each row's deliveries.
+- Pending user verification: re-export and compare Regular, Donation, MHMAP, Inventory Report, RPCI Regular, and RPCI Donation/MHMAP with the app; confirm the Donation and MHMAP ending balances are no longer negative.
 - Print preview/printing was left unchanged; user confirmed the one-file print behavior is good.
-- Pending user verification: export the February 2027 workbook on the laptop and confirm the RPCI title says "As of February 2027" and the quantity columns match the expected monthly consumption.
 
 Previous database/item numbering update
 - Item numbering is section-specific: Regular, Donation, and MHMAP each begin at item number 1 and continue independently when items are added.
@@ -24,8 +34,8 @@ Previous database/item numbering update
 
 Verification notes
 - Stock movement results above were checked from the user's live app screenshots.
-- The latest Excel changes have not yet been confirmed in a newly downloaded workbook after the title update.
-- No build or automated tests were run for this latest Excel update.
+- RPCI title and quantity mapping were confirmed by screenshot; the latest stale-month clearing fix is not yet confirmed in a fresh export.
+- No build or automated tests were run for the latest Excel changes.
 
 --- PREVIOUS TASK HISTORY ---
  
@@ -470,4 +480,16 @@ Pharmacist account settings - November 30, 2026
 User and inventory modal behavior - November 30, 2026
 - Prevented Edit/Add User, Donation, and MHMAP forms from closing when the dimmed backdrop is clicked, avoiding accidental loss of unsaved entries.
 - Standardized the User Management role dropdown arrow and removed the close X; Cancel remains the explicit dismiss action.
+
+Inventory report loading and export accuracy - December 3, 2026
+- Inventory Report and RCPI Regular/Donation now use the live rows fetched for the selected month, rather than showing cached zero/sample rows while the database request is still running.
+- Hid report balances/statuses and disabled Excel export/printing until all three inventory sections have loaded, preventing transient negative balances and false stock statuses.
+- Disabled Regular, Donation, and MHMAP inventory exports while each page is loading its selected-month database rows.
+- Updated stock-card workbook exports to replace stale formulas with the calculated database balances and consumption values for Regular, Donation, and MHMAP.
+- Fixed Excel repair warnings in Donation and MHMAP workbooks by removing complete shared-formula groups before writing calculated values, so no orphaned shared-formula references remain.
+- Changed Excel exports to fetch the selected-month rows from the inventory API at click time, keeping beginning and ending balances current across Regular, Donation, and MHMAP; page rows are used only if the API is unavailable.
+- Matched exported Inventory Report status thresholds to the app: zero or less is Out of Stock, 1–99 is Critical Stock, and 100 or more is In Stock.
+- Ensured the exported Inventory Report writes computed status values over the template's old Status formulas, so the updated thresholds appear in Excel.
+- Removed complete shared-formula groups from the exported Inventory Report sheet before updating it, preventing Excel repair warnings after status formulas are replaced.
+- Hid cached Regular, Donation, and MHMAP inventory rows while the selected-month database request is pending; the pages now show a loading message until live rows arrive.
 

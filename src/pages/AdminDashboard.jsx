@@ -397,6 +397,7 @@ export default function AdminDashboard({
     sampleMhmapRows,
     stockMonth,
   );
+  const [overviewLoadedMonth, setOverviewLoadedMonth] = useState(null);
   const [overviewMovements, setOverviewMovements] = useState([]);
   const [databaseStatus, setDatabaseStatus] = useState("checking");
   const [teamUsers, setTeamUsers] = useState(null);
@@ -453,21 +454,23 @@ export default function AdminDashboard({
     let active = true;
     const sections = ["regular", "donation", "mhmap"];
     const refreshOverview = () => {
-      Promise.all([
-        ...sections.map((section) => requestJson(
+      Promise.all(sections.map((section) => requestJson(
           `/api/inventory/index.php?section=${section}&month=${encodeURIComponent(stockMonth)}`,
-        )),
-        ...sections.map((section) => requestJson(
-          `/api/inventory/movements.php?section=${section}&month=${encodeURIComponent(stockMonth)}`,
-        )),
-      ])
-        .then((results) => {
+        )))
+        .then((inventoryResults) => {
           if (!active) return;
-          const inventoryResults = results.slice(0, sections.length);
           setOverviewRegularRows(mapRegularDatabaseRows(inventoryResults[0].rows, stockMonth));
           setOverviewDonationRows(mapRegularDatabaseRows(inventoryResults[1].rows, stockMonth));
           setOverviewMhmapRows(mapRegularDatabaseRows(inventoryResults[2].rows, stockMonth));
-          setOverviewMovements(results.slice(sections.length).flatMap((result) => result.rows));
+          setOverviewLoadedMonth(stockMonth);
+          Promise.allSettled(sections.map((section) => requestJson(
+            `/api/inventory/movements.php?section=${section}&month=${encodeURIComponent(stockMonth)}`,
+          ))).then((movementResults) => {
+            if (!active) return;
+            setOverviewMovements(movementResults
+              .filter((result) => result.status === "fulfilled")
+              .flatMap((result) => result.value.rows || []));
+          });
         })
         .catch(() => {});
     };
@@ -1470,6 +1473,10 @@ export default function AdminDashboard({
             preparedByPosition={preparedByPosition}
             stockMonth={stockMonth}
             onStockMonthChange={setStockMonth}
+            databaseLoaded={overviewLoadedMonth === stockMonth}
+            regularRows={overviewRegularRows}
+            donationRows={overviewDonationRows}
+            mhmapRows={overviewMhmapRows}
           />
         )}
 
@@ -1481,6 +1488,9 @@ export default function AdminDashboard({
             reportType="regular"
             stockMonth={stockMonth}
             onStockMonthChange={setStockMonth}
+            databaseLoaded={overviewLoadedMonth === stockMonth}
+            rows={overviewRegularRows}
+            mhmapRows={overviewMhmapRows}
           />
         )}
 
@@ -1492,6 +1502,9 @@ export default function AdminDashboard({
             reportType="donation"
             stockMonth={stockMonth}
             onStockMonthChange={setStockMonth}
+            databaseLoaded={overviewLoadedMonth === stockMonth}
+            rows={overviewDonationRows}
+            mhmapRows={overviewMhmapRows}
           />
         )}
         {showStockCardSavePrompt && (

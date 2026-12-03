@@ -175,19 +175,26 @@ export default function InventoryReport({
   onStockMonthChange,
   preparedBy,
   preparedByPosition,
+  databaseLoaded = true,
+  regularRows: liveRegularRows,
+  donationRows: liveDonationRows,
+  mhmapRows: liveMhmapRows,
 }) {
   const [search, setSearch] = useState("");
-  const [regularRows] = useInventoryRows(
+  const [storedRegularRows] = useInventoryRows(
     "regular",
     sampleRegularRows,
     stockMonth,
   );
-  const [donationRows] = useInventoryRows(
+  const [storedDonationRows] = useInventoryRows(
     "donation",
     sampleDonationRows,
     stockMonth,
   );
-  const [mhmapRows] = useInventoryRows("mhmap", sampleMhmapRows, stockMonth);
+  const [storedMhmapRows] = useInventoryRows("mhmap", sampleMhmapRows, stockMonth);
+  const regularRows = liveRegularRows ?? storedRegularRows;
+  const donationRows = liveDonationRows ?? storedDonationRows;
+  const mhmapRows = liveMhmapRows ?? storedMhmapRows;
   const groups = useMemo(
     () => [
       { ...groupLabels[0], rows: regularRows },
@@ -229,7 +236,7 @@ export default function InventoryReport({
           </div>
           <div className="inventory-report-heading-actions">
             <span className="sample-indicator">
-              <i /> Sample data
+              <i /> {databaseLoaded ? "Live database" : "Loading database"}
             </span>
             <label className="inventory-report-period">
               <span>Date / year</span>
@@ -242,7 +249,7 @@ export default function InventoryReport({
         </header>
         <div className="inventory-report-toolbar">
           <p>
-            Sample report <span>· {totalItems} items</span>
+            {databaseLoaded ? "Live report" : "Loading report"} <span>· {databaseLoaded ? totalItems : 0} items</span>
           </p>
           <ExportEstockButton
             activeSheet="inventory"
@@ -252,6 +259,7 @@ export default function InventoryReport({
             mhmapRows={mhmapRows}
             preparedBy={preparedBy}
             preparedByPosition={preparedByPosition}
+            disabled={!databaseLoaded}
           />
         </div>
         <label className="inventory-report-search">
@@ -268,10 +276,10 @@ export default function InventoryReport({
           />
         </label>
         <div className="inventory-report-print-title">{reportTitle}</div>
-        <div className="inventory-report-sections">
-          {groups.map((group) => (
+        <div className="inventory-report-sections" aria-busy={!databaseLoaded}>
+          {databaseLoaded ? groups.map((group) => (
             <ReportSection key={group.id} group={group} search={search} />
-          ))}
+          )) : <p role="status" className="inventory-report-empty">Loading live inventory data…</p>}
         </div>
       </section>
     </div>
