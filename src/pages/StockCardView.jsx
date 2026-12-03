@@ -115,12 +115,7 @@ function getSavedHistory(item, section, stockMonth) {
 }
 
 function openingDateForPeriod(period) {
-  const [year, month] = period.split("-").map(Number);
-  const day = Math.min(
-    new Date().getDate(),
-    new Date(year, month, 0).getDate(),
-  );
-  return `${period}-${String(day).padStart(2, "0")}`;
+  return `${period}-01`;
 }
 
 function todayISO(stockMonth, useSelectedMonth = false) {
@@ -564,7 +559,7 @@ export default function StockCardView({
               <tr className="stock-card-opening-row">
                 <td>
                   {beginningBalance > 0
-                    ? displayDate(todayISO(stockMonth, useSelectedMonth))
+                    ? displayDate(openingDateForPeriod(stockMonth))
                     : ""}
                 </td>
                 <td>Beginning balance</td>

@@ -368,7 +368,7 @@ export default function RegularInventory({
     )
     .sort((a, b) =>
       sort === "default"
-        ? 0
+        ? (Number(a.no) || 0) - (Number(b.no) || 0)
         : sort === "az"
           ? a.name.localeCompare(b.name)
           : b.name.localeCompare(a.name),

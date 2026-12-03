@@ -1,9 +1,9 @@
 JVGH PHARMACY INVENTORY SYSTEM - TASK UPDATE
-Updated: December 2, 2026
+Updated: December 3, 2026
 
 LATEST UPDATE - STOCK MOVEMENT TESTING AND EXCEL EXPORTS
 
-STATUS: IN PROGRESS - regular stock card, Inventory Report, and RPCI exports were checked on the laptop. Stale month formulas and missing section rows were found in exports; fixes are in place and fresh exports still need user verification.
+STATUS: IN PROGRESS - database loading behavior, inventory sorting, and export fixes are in place. The latest Stock Card receipt-removal flow and fresh workbook exports still need a final user check before push.
 
 Stock movement tests completed in the live MySQL database
 - Confirmed January 2027 had no movements and carried forward the Regular Sodium Chloride balance of 6.
@@ -27,6 +27,14 @@ Excel export updates
 - RPCI export mapping remains section-specific: Regular uses regular rows; the Donation/MHMAP RPCI worksheet uses Donation rows in its Donation block and MHMAP rows in its MHMAP block, with delivery date and delivered quantity taken from each row's deliveries.
 - Pending user verification: re-export and compare Regular, Donation, MHMAP, Inventory Report, RPCI Regular, and RPCI Donation/MHMAP with the app; confirm the Donation and MHMAP ending balances are no longer negative.
 - Print preview/printing was left unchanged; user confirmed the one-file print behavior is good.
+- Fixed Inventory Report export status to match the app: 0 or less is Out of Stock, 1–99 is Critical Stock, and 100 or more is In Stock. The exporter now writes computed status values instead of keeping the template's stale formula.
+- Removed complete shared-formula groups from the Donation, MHMAP, and Inventory Report worksheets before writing calculated values, preventing Excel's "Removed Records: Shared formula" repair warning.
+- Exports now request fresh selected-month inventory rows from the live API at click time, with page/local rows as fallback if the API is unavailable.
+- Inventory Report and RPCI reports hide cached rows and disable export/print while live selected-month rows are loading. Regular, Donation, and MHMAP inventory pages show a loading message and disable export until their database load finishes.
+- Default item ordering on Regular, Donation, and MHMAP is now numeric by stock number (1, 2, 3); the displayed stock number remains the item's number. A–Z and Z–A remain name-based.
+- Fixed Stock Card Beginning balance dates to always display the first day of the selected month, so the opening balance appears before that month's movements.
+- Laptop Stock Card test: removing a Stock In receipt/reference removed it from Stock Movements. The screenshots showed the Stock Card before the later Stock Movements check; reopen the card after removal to confirm it no longer appears and its opening date is the first of the month.
+- Pending user verification: re-export the Inventory Report and open the workbook in Excel; confirm the 96 balance is Critical Stock and no repair dialog appears. Then reopen the edited Stock Card and verify the removed receipt stays removed.
 
 Previous database/item numbering update
 - Item numbering is section-specific: Regular, Donation, and MHMAP each begin at item number 1 and continue independently when items are added.
@@ -36,6 +44,7 @@ Verification notes
 - Stock movement results above were checked from the user's live app screenshots.
 - RPCI title and quantity mapping were confirmed by screenshot; the latest stale-month clearing fix is not yet confirmed in a fresh export.
 - No build or automated tests were run for the latest Excel changes.
+- No build or automated tests were run for the latest loading, sorting, and Stock Card date changes.
 
 --- PREVIOUS TASK HISTORY ---
  
