@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../bootstrap.php';
+require_once __DIR__ . '/carry-forward.php';
 api_require_method('POST');
 $user = api_require_roles(['admin', 'pharmacist']);
 api_require_csrf();
@@ -14,6 +15,7 @@ $month = trim(is_string($body['month'] ?? null) ? $body['month'] : '');
 $beginning = $body['beginningBalance'] ?? null;
 $entries = $body['entries'] ?? null;
 $knownIds = $body['knownMovementIds'] ?? [];
+$itemData = $body['item'] ?? null;
 
 if (!isset($sections[$sectionKey]) || $itemId === false || $itemId < 1 || $lotId === false || $lotId < 1) {
     api_json(422, ['error' => 'A saved item and lot are required for this Stock Card.']);
@@ -23,6 +25,37 @@ if (!preg_match('/^(\d{4})-(0[1-9]|1[0-2])$/', $month, $monthParts)) {
 }
 if (!is_numeric($beginning) || !is_finite((float) $beginning) || (float) $beginning < 0 || !is_array($entries) || count($entries) > 1000 || !is_array($knownIds)) {
     api_json(422, ['error' => 'Check the Stock Card beginning balance and entries.']);
+}
+if ($itemData !== null && !is_array($itemData)) {
+    api_json(422, ['error' => 'The item details are invalid.']);
+}
+$itemMetadata = null;
+if (is_array($itemData)) {
+    $itemMetadata = [
+        'name' => trim(is_string($itemData['name'] ?? null) ? $itemData['name'] : ''),
+        'unit' => trim(is_string($itemData['unit'] ?? null) ? $itemData['unit'] : ''),
+        'hasCategory' => array_key_exists('category', $itemData),
+        'category' => trim(is_string($itemData['category'] ?? null) ? $itemData['category'] : ''),
+        'hasOtherCategory' => array_key_exists('otherCategory', $itemData),
+        'otherCategory' => trim(is_string($itemData['otherCategory'] ?? null) ? $itemData['otherCategory'] : ''),
+        'hasUnitPrice' => array_key_exists('unitPrice', $itemData),
+        'unitPrice' => $itemData['unitPrice'] ?? null,
+        'hasDpriPrice' => array_key_exists('dpriPrice', $itemData),
+        'dpriPrice' => $itemData['dpriPrice'] ?? null,
+        'lotNumber' => trim(is_string($itemData['lotNumber'] ?? null) ? $itemData['lotNumber'] : ''),
+        'expiryDate' => trim(is_string($itemData['expiryDate'] ?? null) ? $itemData['expiryDate'] : ''),
+    ];
+    if ($itemMetadata['name'] === '' || mb_strlen($itemMetadata['name']) > 255
+        || mb_strlen($itemMetadata['unit']) > 50 || mb_strlen($itemMetadata['category']) > 100
+        || mb_strlen($itemMetadata['otherCategory']) > 100 || mb_strlen($itemMetadata['lotNumber']) > 100
+        || ($itemMetadata['hasUnitPrice'] && (!is_numeric($itemMetadata['unitPrice']) || !is_finite((float) $itemMetadata['unitPrice']) || (float) $itemMetadata['unitPrice'] < 0))
+        || ($itemMetadata['hasDpriPrice'] && (!is_numeric($itemMetadata['dpriPrice']) || !is_finite((float) $itemMetadata['dpriPrice']) || (float) $itemMetadata['dpriPrice'] < 0))) {
+        api_json(422, ['error' => 'Check the item details and their maximum lengths.']);
+    }
+    if ($itemMetadata['expiryDate'] !== '' && (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $itemMetadata['expiryDate'])
+        || !checkdate((int) substr($itemMetadata['expiryDate'], 5, 2), (int) substr($itemMetadata['expiryDate'], 8, 2), (int) substr($itemMetadata['expiryDate'], 0, 4)))) {
+        api_json(422, ['error' => 'Expiry date must be a valid date in YYYY-MM-DD format.']);
+    }
 }
 
 $startDate = $month . '-01';
@@ -52,6 +85,10 @@ foreach ($entries as $entry) {
     $receipt = (float) $receipt;
     $issue = (float) $issue;
     if ($receipt > 0 && $issue > 0) api_json(422, ['error' => 'A row cannot contain both a receipt and an issuance.']);
+    if ($receipt > 0 && $party === '' && $reference !== '') {
+        $party = $reference;
+        $reference = '';
+    }
     if ($receipt === 0.0 && $issue === 0.0) continue;
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
         || substr($date, 0, 7) !== $month
@@ -101,14 +138,74 @@ try {
         api_json(404, ['error' => 'The item lot was not found in that section.']);
     }
 
-    $laterSnapshot = $connection->prepare(
-        'SELECT 1 FROM monthly_balances WHERE lot_id = :lot_id
-         AND (year > :year OR (year = :same_year AND month > :month)) LIMIT 1'
-    );
-    $laterSnapshot->execute(['lot_id' => $lotId, 'year' => $year, 'same_year' => $year, 'month' => $monthNumber]);
-    if ($laterSnapshot->fetchColumn()) {
-        $connection->rollBack();
-        api_json(409, ['error' => 'A later monthly balance has already been saved. Update the latest Stock Card period to keep carry-forward balances accurate.']);
+    if ($itemMetadata !== null) {
+        $categoryId = null;
+        if ($itemMetadata['hasCategory'] && $itemMetadata['category'] !== '') {
+            $categoryQuery = $connection->prepare(
+                'INSERT INTO categories (stock_type_id, name, created_by)
+                 VALUES (:stock_type_id, :name, :created_by)
+                 ON DUPLICATE KEY UPDATE category_id = LAST_INSERT_ID(category_id)'
+            );
+            $categoryQuery->execute([
+                'stock_type_id' => (int) $lot['stock_type_id'],
+                'name' => $itemMetadata['category'],
+                'created_by' => $user['id'],
+            ]);
+            $categoryId = (int) $connection->lastInsertId();
+        }
+        $itemUpdateSql = 'UPDATE items SET item_name = :item_name, unit_of_measure = :unit, updated_by = :updated_by';
+        $itemUpdateBindings = [
+            'item_name' => $itemMetadata['name'],
+            'unit' => $itemMetadata['unit'],
+            'updated_by' => $user['id'],
+            'item_id' => $itemId,
+        ];
+        if ($itemMetadata['hasUnitPrice']) {
+            $itemUpdateSql .= ', unit_price = :unit_price';
+            $itemUpdateBindings['unit_price'] = (float) $itemMetadata['unitPrice'];
+        }
+        if ($itemMetadata['hasDpriPrice']) {
+            $itemUpdateSql .= ', dpri_price = :dpri_price';
+            $itemUpdateBindings['dpri_price'] = (float) $itemMetadata['dpriPrice'];
+        }
+        if ($itemMetadata['hasCategory']) {
+            $itemUpdateSql .= ', category_id = :category_id';
+            $itemUpdateBindings['category_id'] = $categoryId;
+        }
+        if ($itemMetadata['hasOtherCategory']) {
+            $itemUpdateSql .= ', other_category = :other_category';
+            $itemUpdateBindings['other_category'] = $itemMetadata['otherCategory'] === '' ? null : $itemMetadata['otherCategory'];
+        }
+        $itemUpdateSql .= ' WHERE item_id = :item_id';
+        $connection->prepare($itemUpdateSql)->execute($itemUpdateBindings);
+        $updateLot = $connection->prepare(
+            'UPDATE item_lots SET lot_number = :lot_number, expiry_date = :expiry_date
+             WHERE lot_id = :lot_id'
+        );
+        $updateLot->execute([
+            'lot_number' => $itemMetadata['lotNumber'] === '' ? null : $itemMetadata['lotNumber'],
+            'expiry_date' => $itemMetadata['expiryDate'] === '' ? null : $itemMetadata['expiryDate'],
+            'lot_id' => $lotId,
+        ]);
+        $itemAudit = $connection->prepare(
+            'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, after_data)
+             VALUES (:user_id, \'item.updated\', \'item\', :item_id, :after_data)'
+        );
+        $itemAudit->execute([
+            'user_id' => $user['id'],
+            'item_id' => $itemId,
+            'after_data' => json_encode([
+                'section' => $sectionKey,
+                'name' => $itemMetadata['name'],
+                'unit' => $itemMetadata['unit'],
+                'unitPrice' => $itemMetadata['hasUnitPrice'] ? (float) $itemMetadata['unitPrice'] : null,
+                'dpriPrice' => $itemMetadata['hasDpriPrice'] ? (float) $itemMetadata['dpriPrice'] : null,
+                'category' => $itemMetadata['hasCategory'] ? $itemMetadata['category'] : null,
+                'otherCategory' => $itemMetadata['hasOtherCategory'] ? $itemMetadata['otherCategory'] : null,
+                'lotNumber' => $itemMetadata['lotNumber'],
+                'expiryDate' => $itemMetadata['expiryDate'],
+            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        ]);
     }
 
     $priorSnapshotQuery = $connection->prepare(
@@ -280,6 +377,7 @@ try {
         'entity_id' => $lotId, 'before_data' => json_encode(['beginningBalance' => $savedCurrentBalance === false ? $historicalBalance : (float) $savedCurrentBalance], JSON_THROW_ON_ERROR),
         'after_data' => json_encode(['month' => $month, 'beginningBalance' => (float) $beginning, 'endingBalance' => $balance], JSON_THROW_ON_ERROR),
     ]);
+    carry_forward_lot_balances($connection, $lotId, $year, $monthNumber);
     $connection->commit();
 } catch (PDOException $error) {
     if ($connection->inTransaction()) $connection->rollBack();

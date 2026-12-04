@@ -3,9 +3,7 @@ import MonthlyStockCard from "../components/MonthlyStockCard.jsx";
 import MDYDateInput from "../components/MDYDateInput.jsx";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
 import { getRegularDropdownOptions } from "./regularDropdownOptions.js";
-import useInventoryRows, {
-  persistInventoryRows,
-} from "../hooks/useInventoryRows.js";
+import useInventoryRows from "../hooks/useInventoryRows.js";
 import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
 import { reconcileStockCardEntries, timestampChangedDailyIssues } from "../utils/stockCardEntries.js";
 import { requestJson } from "../services/api.js";
@@ -13,73 +11,6 @@ import { mapRegularDatabaseRows } from "./RegularInventory.jsx";
 import "./RegularInventory.css";
 import "./DonationInventory.css";
 
-export const sampleDonationRows = [
-  {
-    no: 1,
-    name: "Aciclovir 250mg vial",
-    unit: "vial",
-    expiry: "",
-    lot: "",
-    beginning: 0,
-    deliveries: [],
-    daily: {},
-    ending: 0,
-    monthly: 0,
-    weekly: [0, 0, 0, 0, 0],
-  },
-  {
-    no: 2,
-    name: "Amikacin 125mg/ml vial",
-    unit: "vial",
-    expiry: "",
-    lot: "",
-    beginning: 0,
-    deliveries: [{ date: "9/4/2026", qty: 68, vendor: "PGH" }],
-    daily: {},
-    ending: 0,
-    monthly: 0,
-    weekly: [0, 0, 0, 0, 0],
-  },
-  {
-    no: 4,
-    name: "Amino Acid 7%",
-    unit: "bottle",
-    expiry: "12/2026",
-    lot: "2250117",
-    beginning: 10,
-    deliveries: [{ date: "10/14/2026", qty: 20, vendor: "VMC" }],
-    daily: { 1: 1, 3: 4, 4: 5 },
-    ending: 0,
-    monthly: 10,
-    weekly: [10, 0, 0, 0, 0],
-  },
-  {
-    no: 5,
-    name: "5% Amino Acids in 5% Sorbitol",
-    unit: "bottle",
-    expiry: "",
-    lot: "",
-    beginning: 0,
-    deliveries: [],
-    daily: { 4: 1 },
-    ending: -1,
-    monthly: 1,
-    weekly: [1, 0, 0, 0, 0],
-  },
-  {
-    no: 16,
-    name: "Azithromycin 500mg vial",
-    unit: "vial",
-    expiry: "01/2027",
-    lot: "R45240151",
-    beginning: 397,
-    deliveries: [{ date: "7/16/2026", qty: 600, vendor: "CONRADO" }],
-    daily: { 1: 1, 4: 4 },
-    ending: 392,
-    monthly: 5,
-    weekly: [5, 0, 0, 0, 0],
-  },
-];
 const donationWeeklyRanges = ["1-7", "8-14", "15-21", "22-28", "29-31"];
 const todayDateInput = () => {
   const today = new Date();
@@ -141,7 +72,6 @@ export default function DonationInventory({
   preparedBy,
   preparedByPosition,
   inventoryType = "donation",
-  initialRows = sampleDonationRows,
   weeklyRanges = donationWeeklyRanges,
 }) {
   const daysInMonth = new Date(
@@ -155,7 +85,7 @@ export default function DonationInventory({
     ? "mhmap-inventory-page"
     : "donation-inventory-page";
   const sectionId = isMhmap ? "mhmap" : "donation";
-  const [rows, setRows] = useInventoryRows(sectionId, initialRows, stockMonth);
+  const [rows, setRows] = useInventoryRows(sectionId, stockMonth);
   const [databaseError, setDatabaseError] = useState("");
   const [databaseLoading, setDatabaseLoading] = useState(true);
   useEffect(() => {
@@ -262,7 +192,6 @@ export default function DonationInventory({
           editingNo === null
             ? [...rows, savedItem]
             : rows.map((row) => (row.no === editingNo ? savedItem : row));
-        persistInventoryRows(sectionId, stockMonth, nextRows);
         setRows(nextRows);
       }
       const nextForm = {
@@ -389,8 +318,8 @@ export default function DonationInventory({
       ? itemForm.deliveries.some((delivery) => Number(delivery.qty) > 0 || delivery.vendor.trim()) || Object.values(itemForm.daily).some((quantity) => Number(quantity) > 0)
       : JSON.stringify(normalizeDeliveries(itemForm.deliveries)) !== JSON.stringify(normalizeDeliveries(existingForEdit?.deliveries || [])) ||
         JSON.stringify(normalizeDaily(itemForm.daily)) !== JSON.stringify(normalizeDaily(existingForEdit?.daily || {}));
-    if (changedStockEntries) {
-      setDatabaseError("Change deliveries and daily consumption through Stock Movements so the ledger stays accurate.");
+    if (changedStockEntries && editingNo === null) {
+      setDatabaseError("Save the item first, then record deliveries and daily consumption through Stock Movements or its Stock Card.");
       return;
     }
     const beginning = Number(itemForm.beginning) || 0;
@@ -467,19 +396,40 @@ export default function DonationInventory({
           lotNumber: lotNumbers[0] || "",
           expiryDate: expiryDates[0] || "",
           beginningBalance: beginning,
+          item: {
+            name: newItem.name,
+            unit: newItem.unit,
+            lotNumber: lotNumbers[0] || "",
+            expiryDate: expiryDates[0] || "",
+          },
+          knownMovementIds: (existing.stockCardEntries || [])
+            .map((entry) => Number(entry.movementId))
+            .filter((id) => Number.isInteger(id) && id > 0),
+          entries: newItem.stockCardEntries.map((entry) => ({
+            movementId: entry.movementId || null,
+            date: entry.date,
+            receipt: Number(entry.receipt) || 0,
+            issue: Number(entry.issue) || 0,
+            reference: entry.reference || "",
+            party: entry.party || "",
+            office: entry.office || "",
+            remarks: entry.remarks || "",
+            days: entry.days || entry.daysToConsume || "",
+          })),
         });
       } else {
         Object.assign(payload, {
           lots: [{ lotNumber: lotNumbers[0] || "", expiryDate: expiryDates[0] || "", beginningBalance: beginning }],
         });
       }
-      await requestJson(savingExisting ? "/api/inventory/update.php" : "/api/inventory/create.php", {
+      await requestJson(savingExisting ? "/api/inventory/save-stock-card.php" : "/api/inventory/create.php", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
         body: JSON.stringify(payload),
       });
       const refreshed = await requestJson(`/api/inventory/index.php?section=${sectionId}&month=${encodeURIComponent(stockMonth)}`);
       setRows(mapRegularDatabaseRows(refreshed.rows, stockMonth));
+      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
     } catch (error) {
       setDatabaseError(error.message);
       return;

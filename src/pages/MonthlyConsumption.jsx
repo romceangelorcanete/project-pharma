@@ -1,11 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
-import { sampleRegularRows } from "./RegularInventory.jsx";
-import { sampleDonationRows } from "./DonationInventory.jsx";
-import { sampleMhmapRows } from "./MhmapInventory.jsx";
-import useInventoryRows, {
-  useInventoryYearRows,
-} from "../hooks/useInventoryRows.js";
+import { requestJson } from "../services/api.js";
 import "./MonthlyConsumption.css";
 
 const monthNames = [
@@ -97,7 +92,7 @@ function MonthlyConsumptionSection({ section, search, year }) {
                 totalConsumption / section.averageMonths,
               );
               return (
-                <tr key={item.no}>
+                <tr key={`${item.itemId ?? item.id ?? item.no}-${item.lotId ?? item.name}`}>
                   <td>{item.no}</td>
                   <td className="monthly-consumption-item-name">{item.name}</td>
                   {monthlyValues.map((value, index) => (
@@ -139,28 +134,36 @@ export default function MonthlyConsumption({
   const yearPickerRef = useRef(null);
   const selectedYearRef = useRef(null);
   const [year, monthNumber] = stockMonth.split("-").map(Number);
-  const regularRowsByMonth = useInventoryYearRows(
-    "regular",
-    sampleRegularRows,
-    year,
-  );
-  const donationRowsByMonth = useInventoryYearRows(
-    "donation",
-    sampleDonationRows,
-    year,
-  );
-  const mhmapRowsByMonth = useInventoryYearRows("mhmap", sampleMhmapRows, year);
-  const [regularRows] = useInventoryRows(
-    "regular",
-    sampleRegularRows,
-    stockMonth,
-  );
-  const [donationRows] = useInventoryRows(
-    "donation",
-    sampleDonationRows,
-    stockMonth,
-  );
-  const [mhmapRows] = useInventoryRows("mhmap", sampleMhmapRows, stockMonth);
+  const [annualData, setAnnualData] = useState({ year: null, status: "loading", rows: null });
+  useEffect(() => {
+    let cancelled = false;
+    setAnnualData({ year, status: "loading", rows: null });
+    const loadAnnualData = async () => {
+      const months = Array.from({ length: 12 }, (_, index) =>
+        `${year}-${String(index + 1).padStart(2, "0")}`,
+      );
+      try {
+        const sectionResults = await Promise.all(sections.map(async (section) => {
+          const results = await Promise.all(months.map(async (period) => {
+            const result = await requestJson(
+              `/api/inventory/index.php?section=${section.id}&month=${encodeURIComponent(period)}`,
+            );
+            return Array.isArray(result.rows) ? result.rows : [];
+          }));
+          return [section.id, results];
+        }));
+        if (!cancelled) setAnnualData({ year, status: "ready", rows: Object.fromEntries(sectionResults) });
+      } catch {
+        if (!cancelled) setAnnualData({ year, status: "error", rows: null });
+      }
+    };
+    loadAnnualData();
+    return () => { cancelled = true; };
+  }, [year]);
+  const annualRowsBySection = annualData.year === year ? annualData.rows : null;
+  const regularRowsByMonth = annualRowsBySection?.regular || Array.from({ length: 12 }, () => []);
+  const donationRowsByMonth = annualRowsBySection?.donation || Array.from({ length: 12 }, () => []);
+  const mhmapRowsByMonth = annualRowsBySection?.mhmap || Array.from({ length: 12 }, () => []);
   const sectionRows = useMemo(
     () => ({
       regular: combineYearRows(regularRowsByMonth),
@@ -169,6 +172,10 @@ export default function MonthlyConsumption({
     }),
     [regularRowsByMonth, donationRowsByMonth, mhmapRowsByMonth],
   );
+  const regularRows = regularRowsByMonth[monthNumber - 1] || [];
+  const donationRows = donationRowsByMonth[monthNumber - 1] || [];
+  const mhmapRows = mhmapRowsByMonth[monthNumber - 1] || [];
+  const annualStatus = annualData.year === year ? annualData.status : "loading";
   const firstYear = Math.min(2026, year);
   const lastYear = Math.max(2100, year);
   const yearOptions = Array.from(
@@ -219,8 +226,8 @@ export default function MonthlyConsumption({
             <h2 id="monthly-consumption-title">Monthly Consumption</h2>
             <p>Annual consumption summary · {year}</p>
           </div>
-          <span className="sample-indicator">
-            <i /> Sample data
+          <span className="sample-indicator" role="status">
+            <i /> {annualStatus === "ready" ? "Live database" : annualStatus === "error" ? "Database unavailable" : "Loading database"}
           </span>
         </header>
 
@@ -287,18 +294,25 @@ export default function MonthlyConsumption({
               monthlyConsumptionRows={sectionRows}
               preparedBy={preparedBy}
               preparedByPosition={preparedByPosition}
+              disabled={annualStatus !== "ready"}
             />
           </div>
         </div>
-        <div className="monthly-consumption-sections">
-          {monthlySections.map((section) => (
+        <div className="monthly-consumption-sections" aria-busy={annualStatus === "loading"}>
+          {annualStatus === "ready" ? monthlySections.map((section) => (
             <MonthlyConsumptionSection
               key={section.id}
               section={section}
               search={search}
               year={year}
             />
-          ))}
+          )) : (
+            <p className="monthly-consumption-empty" role="status">
+              {annualStatus === "error"
+                ? "Could not load the annual inventory data from the database. Refresh and try again."
+                : "Loading annual inventory data from the database…"}
+            </p>
+          )}
         </div>
       </section>
     </div>
@@ -309,7 +323,7 @@ function combineYearRows(rowsByMonth) {
   const itemsById = new Map();
   rowsByMonth.forEach((rows, monthIndex) => {
     rows.forEach((item) => {
-      const id = String(item.no ?? item.id ?? item.name);
+      const id = String(item.lotId ?? item.itemId ?? item.no ?? item.id ?? item.name);
       const current = itemsById.get(id) || {
         ...item,
         monthlyByMonth: Array(12).fill(0),

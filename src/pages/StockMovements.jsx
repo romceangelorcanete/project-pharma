@@ -6,9 +6,7 @@ import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
 import { reconcileStockCardEntries } from "../utils/stockCardEntries.js";
 import formatDateMDY from "../utils/formatDateMDY.js";
 import { requestJson } from "../services/api.js";
-import { mapRegularDatabaseRows, sampleRegularRows } from "./RegularInventory.jsx";
-import { sampleDonationRows } from "./DonationInventory.jsx";
-import { sampleMhmapRows } from "./MhmapInventory.jsx";
+import { mapRegularDatabaseRows } from "./RegularInventory.jsx";
 import "./StockMovements.css";
 
 const weeks = ["1-7", "8-14", "15-21", "22-28", "29-31"];
@@ -58,7 +56,8 @@ function updateItemWithMovement(item, period, transaction) {
     transaction.type === "in"
       ? {
           date: transaction.date,
-          reference: transaction.party,
+          reference: transaction.reference || "",
+          party: transaction.party || "",
           receipt: transaction.quantity,
           issue: 0,
           office: "",
@@ -68,6 +67,7 @@ function updateItemWithMovement(item, period, transaction) {
       : {
           date: transaction.date,
           reference: transaction.reference,
+          party: "",
           receipt: 0,
           issue: transaction.quantity,
           office: transaction.party,
@@ -96,7 +96,7 @@ function updateItemWithMovement(item, period, transaction) {
     .map((entry) => ({
       date: entry.date,
       qty: Number(entry.receipt) || 0,
-      vendor: entry.reference || "",
+      vendor: entry.party || "",
       createdAt: entry.createdAt || "",
     }));
   const daily = stockCardEntries.reduce((byDay, entry) => {
@@ -120,21 +120,9 @@ function updateItemWithMovement(item, period, transaction) {
 }
 
 export default function StockMovements({ csrfToken, stockMonth, onStockMonthChange }) {
-  const [regular, setRegular] = useInventoryRows(
-    "regular",
-    sampleRegularRows,
-    stockMonth,
-  );
-  const [donation, setDonation] = useInventoryRows(
-    "donation",
-    sampleDonationRows,
-    stockMonth,
-  );
-  const [mhmap, setMhmap] = useInventoryRows(
-    "mhmap",
-    sampleMhmapRows,
-    stockMonth,
-  );
+  const [regular, setRegular] = useInventoryRows("regular", stockMonth);
+  const [donation, setDonation] = useInventoryRows("donation", stockMonth);
+  const [mhmap, setMhmap] = useInventoryRows("mhmap", stockMonth);
   const inventories = {
     regular: { rows: regular, setRows: setRegular },
     donation: { rows: donation, setRows: setDonation },

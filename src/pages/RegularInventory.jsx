@@ -2,75 +2,12 @@ import { useEffect, useState } from "react";
 import MonthlyStockCard from "../components/MonthlyStockCard.jsx";
 import MDYDateInput from "../components/MDYDateInput.jsx";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
-import useInventoryRows, {
-  isCarryForwardPeriod,
-  persistInventoryRows,
-} from "../hooks/useInventoryRows.js";
+import useInventoryRows, { isCarryForwardPeriod } from "../hooks/useInventoryRows.js";
 import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
 import { reconcileStockCardEntries, timestampChangedDailyIssues } from "../utils/stockCardEntries.js";
 import { getRegularDropdownOptions } from "./regularDropdownOptions.js";
 import { requestJson } from "../services/api.js";
 import "./RegularInventory.css";
-
-export const sampleRegularRows = [
-  {
-    no: 1,
-    name: "0.9 Sodium Chloride, 50ml vial",
-    unit: "vial",
-    price: "₱44.55",
-    dpri: "₱59.88",
-    category: "SMALL VIALS",
-    other: "NONE",
-    expiry: "04/2031",
-    lot: "260418",
-    beginning: 734,
-    deliveries: [{ date: "7/2/2026", qty: 300, vendor: "EUROMED" }],
-    daily: { 3: 8, 4: 1 },
-    ending: 725,
-    monthly: 9,
-    weekly: [9, 0, 0, 0, 0],
-  },
-  {
-    no: 9,
-    name: "Acetylcysteine 600mg tablet",
-    unit: "tablet",
-    price: "₱23.00",
-    dpri: "₱36.36",
-    category: "COUGH SUPPRESSANTS",
-    other: "",
-    expiry: "03/2029",
-    lot: "2603085\n0495",
-    beginning: 1661,
-    deliveries: [
-      { date: "10/14/2026", qty: 50, vendor: "OAK" },
-      { date: "10/23/2026", qty: 100, vendor: "ICS" },
-    ],
-    daily: { 1: 63, 2: 38, 3: 34, 5: 36 },
-    ending: 1490,
-    monthly: 171,
-    weekly: [135, 36, 0, 0, 0],
-  },
-  {
-    no: 14,
-    name: "Albendazole 400mg tablet",
-    unit: "tablet",
-    price: "₱7.00",
-    dpri: "₱8.00",
-    category: "ANTI-BIOTICS / MICROBIALS",
-    other: "",
-    expiry: "02/2028\n10/2027",
-    lot: "XT6C022\nXT5K007",
-    beginning: 294,
-    deliveries: [
-      { date: "4/28/2026", qty: 200, vendor: "DYNA" },
-      { date: "5/5/2026", qty: 100, vendor: "OAK" },
-    ],
-    daily: {},
-    ending: 294,
-    monthly: 0,
-    weekly: [0, 0, 0, 0, 0],
-  },
-];
 
 const weeklyRanges = ["1-7", "8-14", "15-21", "22-28", "29-31"];
 const otherCategoryOptions = ["MOBCHA", "YAKAP", "OR", "HIGH ALERT", "NONE"];
@@ -193,11 +130,7 @@ export default function RegularInventory({
     Number(stockMonth.slice(5, 7)),
     0,
   ).getDate();
-  const [rows, setRows] = useInventoryRows(
-    "regular",
-    sampleRegularRows,
-    stockMonth,
-  );
+  const [rows, setRows] = useInventoryRows("regular", stockMonth);
   const [databaseError, setDatabaseError] = useState("");
   const [databaseLoading, setDatabaseLoading] = useState(true);
   useEffect(() => {
@@ -314,7 +247,6 @@ export default function RegularInventory({
           editingItemNo === null
             ? [...rows, savedItem]
             : rows.map((row) => (row.no === editingItemNo ? savedItem : row));
-        persistInventoryRows("regular", stockMonth, nextRows);
         setRows(nextRows);
       }
       const nextForm = {
@@ -511,8 +443,8 @@ export default function RegularInventory({
       ? itemForm.deliveries.some((delivery) => Number(delivery.qty) > 0 || delivery.vendor.trim()) || Object.values(itemForm.daily).some((quantity) => Number(quantity) > 0)
       : JSON.stringify(normalizeDeliveries(itemForm.deliveries)) !== JSON.stringify(normalizeDeliveries(existingForEdit?.deliveries || [])) ||
         JSON.stringify(normalizeDaily(itemForm.daily)) !== JSON.stringify(normalizeDaily(existingForEdit?.daily || {}));
-    if (changedStockEntries) {
-      setDatabaseError("Change deliveries and daily consumption through Stock Movements so the ledger stays accurate.");
+    if (changedStockEntries && editingItemNo === null) {
+      setDatabaseError("Save the item first, then record deliveries and daily consumption through Stock Movements or its Stock Card.");
       return;
     }
     const beginning = Number(itemForm.beginning) || 0;
@@ -598,13 +530,37 @@ export default function RegularInventory({
           lotNumber: lotNumbers[0] || "",
           expiryDate: expiryDates[0] || "",
           beginningBalance: beginning,
+          item: {
+            name: newItem.name,
+            unit: newItem.unit,
+            unitPrice: Number(itemForm.price) || 0,
+            dpriPrice: Number(itemForm.dpri) || 0,
+            category: newItem.category,
+            otherCategory: newItem.other,
+            lotNumber: lotNumbers[0] || "",
+            expiryDate: expiryDates[0] || "",
+          },
+          knownMovementIds: (existing.stockCardEntries || [])
+            .map((entry) => Number(entry.movementId))
+            .filter((id) => Number.isInteger(id) && id > 0),
+          entries: newItem.stockCardEntries.map((entry) => ({
+            movementId: entry.movementId || null,
+            date: entry.date,
+            receipt: Number(entry.receipt) || 0,
+            issue: Number(entry.issue) || 0,
+            reference: entry.reference || "",
+            party: entry.party || "",
+            office: entry.office || "",
+            remarks: entry.remarks || "",
+            days: entry.days || entry.daysToConsume || "",
+          })),
         });
       } else {
         Object.assign(payload, {
           lots: [{ lotNumber: lotNumbers[0] || "", expiryDate: expiryDates[0] || "", beginningBalance: beginning }],
         });
       }
-      await requestJson(savingExisting ? "/api/inventory/update.php" : "/api/inventory/create.php", {
+      await requestJson(savingExisting ? "/api/inventory/save-stock-card.php" : "/api/inventory/create.php", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -616,6 +572,7 @@ export default function RegularInventory({
         `/api/inventory/index.php?section=regular&month=${encodeURIComponent(stockMonth)}`,
       );
       setRows(mapRegularDatabaseRows(refreshed.rows, stockMonth));
+      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
     } catch (error) {
       setDatabaseError(error.message);
       return;

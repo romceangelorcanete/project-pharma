@@ -192,6 +192,13 @@ foreach ($items as $item) {
         $date = $movement['movement_date'];
         $isIn = in_array($type, ['in', 'adjustment_in'], true);
         $isOut = in_array($type, ['out', 'adjustment_out'], true);
+        $party = trim((string) ($movement['counterparty'] ?? ''));
+        $reference = (string) ($movement['reference'] ?? '');
+        if ($isIn && $party === '' && trim($reference) !== '') {
+            // Legacy Stock Card receipts put the supplier in Reference.
+            $party = $reference;
+            $reference = '';
+        }
 
         if ($isIn) {
             $ending += $quantity;
@@ -207,7 +214,7 @@ foreach ($items as $item) {
             $deliveries[] = [
                 'date' => $date,
                 'qty' => $quantity,
-                'vendor' => $movement['counterparty'] ?? '',
+                'vendor' => $party,
             ];
         }
 
@@ -216,9 +223,9 @@ foreach ($items as $item) {
             'date' => $date,
             'receipt' => $isIn ? $quantity : 0,
             'issue' => $isOut ? $quantity : 0,
-            'reference' => $movement['reference'] ?? '',
+            'reference' => $reference,
             'remarks' => $movement['remarks'] ?? '',
-            'party' => $movement['counterparty'] ?? '',
+            'party' => $party,
             'office' => $isOut ? ($movement['counterparty'] ?? '') : '',
             'daysToConsume' => $movement['days_to_consume'] ?? '',
             'days' => $movement['days_to_consume'] ?? '',

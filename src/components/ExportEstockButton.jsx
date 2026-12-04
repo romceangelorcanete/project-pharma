@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { createEstockWorkbook } from "../utils/xlsxTemplateExport.js";
 import { preloadEstockTemplate } from "../utils/xlsxTemplateExport.js";
-import { readInventoryRows } from "../hooks/useInventoryRows.js";
 import { requestJson } from "../services/api.js";
 import formatDateMDY from "../utils/formatDateMDY.js";
 
@@ -12,15 +11,13 @@ async function buildAnnualRows(section, selectedRows, selectedPeriod, year) {
   const rowsByMonth = await Promise.all(Array.from({ length: 12 }, async (_, monthIndex) => {
     const period = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
     if (period === selectedPeriod) return selectedRows;
-    const localRows = readInventoryRows(section, [], period);
-    if (localRows.length) return localRows;
     try {
       const result = await requestJson(
         `/api/inventory/index.php?section=${section}&month=${encodeURIComponent(period)}`,
       );
       return result.rows || [];
     } catch {
-      return localRows;
+      return [];
     }
   }));
   for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
@@ -100,7 +97,7 @@ export default function ExportEstockButton({
         } catch {
           if (providedRows !== undefined && providedRows !== null) return providedRows;
           if (activeSheet === section && rows !== undefined) return rows;
-          return readInventoryRows(section, [], stockMonth);
+          return [];
         }
       };
       const [resolvedRegularRows, resolvedDonationRows, resolvedMhmapRows] =

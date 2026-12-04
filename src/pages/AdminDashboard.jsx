@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import UserManagement from "./UserManagement.jsx";
 import AccountSettings from "./AccountSettings.jsx";
-import RegularInventory, { mapRegularDatabaseRows, sampleRegularRows } from "./RegularInventory.jsx";
+import RegularInventory, { mapRegularDatabaseRows } from "./RegularInventory.jsx";
 import RegularDropdownOptions from "./RegularDropdownOptions.jsx";
 import StockCardView from "./StockCardView.jsx";
-import DonationInventory, { sampleDonationRows } from "./DonationInventory.jsx";
-import MhmapInventory, { sampleMhmapRows } from "./MhmapInventory.jsx";
+import DonationInventory from "./DonationInventory.jsx";
+import MhmapInventory from "./MhmapInventory.jsx";
 import MonthlyConsumption from "./MonthlyConsumption.jsx";
 import InventoryReport from "./InventoryReport.jsx";
 import RPCIReport from "./RPCIReport.jsx";
@@ -254,30 +254,6 @@ function getLowStockItems(section, rows) {
   });
 }
 
-const _sampleActivity = [
-  {
-    action: "Stock received",
-    item: "Paracetamol 500 mg",
-    detail: "Added 24 boxes",
-    time: "Today, 9:42 AM",
-    mark: "+",
-  },
-  {
-    action: "Low stock alert",
-    item: "Cetirizine 10 mg",
-    detail: "9 boxes remaining",
-    time: "Today, 8:15 AM",
-    mark: "!",
-  },
-  {
-    action: "Stock issued",
-    item: "Omeprazole 40 mg",
-    detail: "Issued 6 boxes",
-    time: "Yesterday, 4:30 PM",
-    mark: "−",
-  },
-];
-
 function formatRecentActivityTime(createdAt, movementDate, now = new Date()) {
   if (!createdAt)
     return new Date(`${movementDate}T12:00:00`).toLocaleDateString("en-US", {
@@ -382,21 +358,9 @@ export default function AdminDashboard({
       window.removeEventListener("focus", syncCalendarMonth);
     };
   }, []);
-  const [overviewRegularRows, setOverviewRegularRows] = useInventoryRows(
-    "regular",
-    sampleRegularRows,
-    stockMonth,
-  );
-  const [overviewDonationRows, setOverviewDonationRows] = useInventoryRows(
-    "donation",
-    sampleDonationRows,
-    stockMonth,
-  );
-  const [overviewMhmapRows, setOverviewMhmapRows] = useInventoryRows(
-    "mhmap",
-    sampleMhmapRows,
-    stockMonth,
-  );
+  const [overviewRegularRows, setOverviewRegularRows] = useInventoryRows("regular", stockMonth);
+  const [overviewDonationRows, setOverviewDonationRows] = useInventoryRows("donation", stockMonth);
+  const [overviewMhmapRows, setOverviewMhmapRows] = useInventoryRows("mhmap", stockMonth);
   const [overviewLoadedMonth, setOverviewLoadedMonth] = useState(null);
   const [overviewMovements, setOverviewMovements] = useState([]);
   const [databaseStatus, setDatabaseStatus] = useState("checking");
@@ -1342,10 +1306,7 @@ export default function AdminDashboard({
                 </button>
               </section>}
             </div>
-            <footer className="dashboard-footer">
-              Dashboard preview · All inventory and activity figures shown are
-              sample data.
-            </footer>
+            <footer className="dashboard-footer">Dashboard inventory and activity figures are loaded from the database.</footer>
           </>
         )}
 

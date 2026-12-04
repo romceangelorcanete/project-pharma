@@ -24,94 +24,10 @@ function isDateInStockMonth(value, stockMonth) {
   return iso ? iso.slice(0, 7) === stockMonth : false;
 }
 
-function getSavedHistory(item, section, stockMonth) {
-  if (typeof window === "undefined" || !section) return [];
-  const prefix = `pharma-sample-inventory:${section}:`;
-  const periods = [];
-  for (let index = 0; index < window.localStorage.length; index += 1) {
-    const key = window.localStorage.key(index);
-    if (!key?.startsWith(prefix)) continue;
-    const period = key.slice(prefix.length);
-    if (!/^\d{4}-\d{2}$/.test(period) || period >= stockMonth) continue;
-    try {
-      const rows = JSON.parse(window.localStorage.getItem(key) || "null");
-      const savedItem =
-        Array.isArray(rows) &&
-        rows.find(
-          (row) =>
-            String(row.no) === String(item.no) &&
-            String(row.name || "")
-              .trim()
-              .toLowerCase() ===
-              String(item.name || "")
-                .trim()
-                .toLowerCase(),
-        );
-      if (!savedItem) continue;
-      const entries =
-        Array.isArray(savedItem.stockCardEntries) &&
-        savedItem.stockCardEntries.length
-          ? savedItem.stockCardEntries.filter((entry) =>
-              isDateInStockMonth(entry.date, period),
-            )
-          : [
-              ...(savedItem.deliveries || [])
-                .filter((delivery) => isDateInStockMonth(delivery.date, period))
-                .map((delivery) => ({
-                  date: toISODate(delivery.date),
-                  reference: delivery.vendor || "",
-                  receipt: Number(delivery.qty) || 0,
-                  issue: 0,
-                  office: "",
-                  days: "",
-                  createdAt: delivery.createdAt || "",
-                })),
-              ...Object.entries(savedItem.daily || {})
-                .filter(([day, qty]) => day !== "return" && Number(qty) > 0)
-                .map(([day, qty]) => ({
-                  date: `${period}-${String(day).padStart(2, "0")}`,
-                  reference: "",
-                  receipt: 0,
-                  issue: Number(qty) || 0,
-                  office: "",
-                  days: "",
-                })),
-            ];
-      periods.push({
-        period,
-        beginning: Number(savedItem.beginning) || 0,
-        entries: entries
-          .map((entry) => ({ ...entry, date: toISODate(entry.date) }))
-          .sort((left, right) => left.date.localeCompare(right.date)),
-      });
-    } catch {
-      /* Ignore malformed saved periods and keep the card usable. */
-    }
-  }
-  const savedByPeriod = new Map(
-    periods.map((period) => [period.period, period]),
-  );
-  const sortedPeriods = [...savedByPeriod.keys()].sort();
-  if (!sortedPeriods.length) return [];
-
-  const history = [];
-  let cursor = sortedPeriods[0];
-  let carriedBalance = 0;
-  while (cursor < stockMonth) {
-    const saved = savedByPeriod.get(cursor);
-    const beginning = saved ? saved.beginning : carriedBalance;
-    const entries = saved?.entries || [];
-    history.push({ period: cursor, beginning, entries });
-    carriedBalance = entries.reduce(
-      (balance, entry) =>
-        balance + (Number(entry.receipt) || 0) - (Number(entry.issue) || 0),
-      beginning,
-    );
-    const [year, month] = cursor.split("-").map(Number);
-    const next = new Date(year, month, 1);
-    cursor = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
-  }
-  return history;
+function normalizeReceiptRow(row) {
+  if (Number(row.receipt) <= 0 || row.party || !row.reference) return row;
+  // Older Stock Card saves placed the receipt supplier in Reference.
+  return { ...row, party: row.reference, reference: "" };
 }
 
 function openingDateForPeriod(period) {
@@ -152,7 +68,8 @@ function getInitialRows(item, stockMonth) {
           .filter((delivery) => isDateInStockMonth(delivery.date, stockMonth))
           .map((delivery) => ({
             date: toISODate(delivery.date),
-            reference: delivery.vendor || "",
+            reference: "",
+            party: delivery.vendor || "",
             receipt: Number(delivery.qty) || 0,
             issue: 0,
             office: "",
@@ -172,7 +89,7 @@ function getInitialRows(item, stockMonth) {
       ].sort((left, right) => left.date.localeCompare(right.date));
 
   return [
-    ...rows,
+    ...rows.map(normalizeReceiptRow),
     ...Array.from({ length: Math.max(0, 20 - rows.length) }, () => ({
       date: "",
       reference: "",
@@ -220,7 +137,7 @@ export default function StockCardView({
     }
   });
   const [rows, setRows] = useState(
-    () => savedCardDraft?.rows || getInitialRows(item, stockMonth),
+    () => savedCardDraft?.rows?.map(normalizeReceiptRow) || getInitialRows(item, stockMonth),
   );
   const [savedItem, setSavedItem] = useState(item);
   const [beginningBalance, setBeginningBalance] = useState(
@@ -228,10 +145,8 @@ export default function StockCardView({
   );
   const historicalPeriods = useMemo(
     () =>
-      Array.isArray(item.stockCardHistory)
-        ? item.stockCardHistory
-        : getSavedHistory(item, returnSection, stockMonth),
-    [item, returnSection, stockMonth],
+      Array.isArray(item.stockCardHistory) ? item.stockCardHistory : [],
+    [item.stockCardHistory],
   );
   const [isDirty, setIsDirty] = useState(() =>
     Boolean(savedCardDraft?.isDirty),
@@ -278,7 +193,7 @@ export default function StockCardView({
   const getUpdatedItem = useCallback(() => {
     const entries = rows
       .filter((row) => hasEntry(row))
-      .map((row) => ({
+      .map((row) => normalizeReceiptRow({
         ...row,
         date: row.date || defaultEntryDate(stockMonth, useSelectedMonth),
       }))
@@ -358,13 +273,17 @@ export default function StockCardView({
           })),
         }),
       });
-      const refreshed = await requestJson(
-        `/api/inventory/index.php?section=${returnSection}&month=${encodeURIComponent(stockMonth)}`,
-      );
-      const freshItem = mapRegularDatabaseRows(refreshed.rows, stockMonth).find(
-        (row) => Number(row.lotId) === Number(item.lotId),
-      );
-      if (!freshItem) throw new Error("The saved item could not be reloaded from MySQL.");
+      let freshItem = updatedItem;
+      try {
+        const refreshed = await requestJson(
+          `/api/inventory/index.php?section=${returnSection}&month=${encodeURIComponent(stockMonth)}`,
+        );
+        freshItem = mapRegularDatabaseRows(refreshed.rows, stockMonth).find(
+          (row) => Number(row.lotId) === Number(item.lotId),
+        ) || updatedItem;
+      } catch {
+        setSaveMessage("Stock Card saved, but the refreshed inventory could not be loaded yet.");
+      }
       setRows(getInitialRows(freshItem, stockMonth));
       setSavedItem(freshItem);
       setBeginningBalance(Number(freshItem.beginning) || 0);
@@ -419,7 +338,12 @@ export default function StockCardView({
       const updatedItem = isDirty ? await saveChanges() : savedItem;
       onBack(updatedItem);
     } catch (cause) {
-      setSaveMessage(cause.message || "Could not save this Stock Card.");
+      const message = cause.message || "Could not save this Stock Card.";
+      setSaveMessage(message);
+      if (isDirty && window.confirm(`${message}\n\nGo back without saving these edits?`)) {
+        clearDraft();
+        onBack(savedItem);
+      }
     }
   }
 

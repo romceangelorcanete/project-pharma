@@ -46,7 +46,15 @@ export function reconcileStockCardEntries(item, stockMonth) {
       if (index >= 0) {
         matchedDeliveries.add(index)
         const delivery = deliveries[index]
-        preservedEntries.push({ ...entry, date: delivery.date, party: delivery.vendor, receipt: delivery.qty, issue: 0, createdAt: delivery.createdAt || entry.createdAt })
+        preservedEntries.push({
+          ...entry,
+          date: delivery.date,
+          reference: savedSupplier ? entry.reference : "",
+          party: delivery.vendor,
+          receipt: delivery.qty,
+          issue: 0,
+          createdAt: delivery.createdAt || entry.createdAt,
+        })
       }
       continue
     }

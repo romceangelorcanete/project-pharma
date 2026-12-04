@@ -1,9 +1,22 @@
 JVGH PHARMACY INVENTORY SYSTEM - TASK UPDATE
-Updated: December 3, 2026
+Updated: December 4, 2026
+
+LATEST UPDATE - REMOVE LOCAL SAMPLE INVENTORY ROWS
+
+STATUS: IMPLEMENTED - Regular, Donation, and MHMAP inventory/report data now come from the MySQL API. A build or live database verification has not been run after this cleanup.
+
+- Removed the old localStorage inventory-row fallback. On app startup, the obsolete `pharma-sample-inventory:*` and `pharma-sample-stock-movements` entries are deleted; inventory rows are no longer read from or saved to localStorage.
+- Removed hard-coded sample inventory exports and the unused sample stock-movement storage helper.
+- Stock Card history now uses database-provided history only; the browser-local sample-history fallback is gone.
+- Inventory Report and RPCI Regular/Donation/MHMAP now render only the selected-month live rows supplied by the dashboard; no sample-row fallback remains.
+- Monthly Consumption now loads all 12 months from the inventory API for Regular, Donation, and MHMAP, and blocks export while data is loading or unavailable.
+- Excel exports no longer fall back to inventory rows saved in localStorage. If a month cannot be fetched, it is treated as empty rather than substituting stale browser data.
+- Retained localStorage only for Regular dropdown settings; sessionStorage is still used for unsaved form/Stock Card drafts and is not a data source for inventory rows.
+- Remaining: start the app with MySQL available and confirm the same database values appear in Regular, Donation, MHMAP, Inventory Report, Monthly Consumption, Stock Card, and their exports. Confirm no legacy sample item appears after refresh.
 
 LATEST UPDATE - STOCK MOVEMENT TESTING AND EXCEL EXPORTS
 
-STATUS: IN PROGRESS - database loading behavior, inventory sorting, and export fixes are in place. The latest Stock Card receipt-removal flow and fresh workbook exports still need a final user check before push.
+STATUS: IN PROGRESS - database loading behavior, inventory sorting, export fixes, monthly balance carry-forward, and inventory Edit Item ledger syncing are in place. Verify the January-to-February Stock In test, Regular/Donation/MHMAP item edits, and fresh workbook exports before push.
 
 Stock movement tests completed in the live MySQL database
 - Confirmed January 2027 had no movements and carried forward the Regular Sodium Chloride balance of 6.
@@ -35,6 +48,13 @@ Excel export updates
 - Fixed Stock Card Beginning balance dates to always display the first day of the selected month, so the opening balance appears before that month's movements.
 - Laptop Stock Card test: removing a Stock In receipt/reference removed it from Stock Movements. The screenshots showed the Stock Card before the later Stock Movements check; reopen the card after removal to confirm it no longer appears and its opening date is the first of the month.
 - Pending user verification: re-export the Inventory Report and open the workbook in Excel; confirm the 96 balance is Critical Stock and no repair dialog appears. Then reopen the edited Stock Card and verify the removed receipt stays removed.
+- Fixed monthly balance carry-forward after Stock Movements are added/voided or a Stock Card month is edited. Later saved opening-balance snapshots are recalculated from the edited month's new ending balance and intervening movements; Stock Card edits are no longer blocked just because a later month has a snapshot.
+- Pending user verification: set January beginning balance to 0, then use Stock Movements to record a January Stock In of 1,000. Confirm January ending is 1,000 and February beginning becomes 1,000. Add a February Stock In of 100 and confirm February ending becomes 1,100; verify Regular, Donation, and MHMAP.
+- Fixed legacy Stock Card receipts that stored the supplier in Reference: inventory and Stock Movements now display it under Supplier/Source, and saving the Stock Card moves it into the supplier field while clearing the mistaken reference value.
+- Regular, Donation, and MHMAP Edit Item now save item/lot metadata, beginning balance, delivery receipt rows, and daily stock-out rows through the same MySQL transaction used by Stock Card. Edits/removals update the matching Stock Movements rows, then refresh inventory data; item deletion continues to remove the linked lots and movements.
+- Pending user verification: in each section, edit an existing item name or lot field, change a delivery supplier/quantity and a daily consumption value, save, then confirm the inventory balance and Stock Movements history match. Remove one test delivery/consumption row and confirm the matching movement is voided/removed from the Stock Card ledger.
+- Fixed Stock Card Back navigation after a rejected negative-balance save: it now offers to discard unsaved invalid edits and return to the last saved inventory values; Cancel keeps the user on the card to correct the quantities.
+- Pending user verification: enter a Stock Out that would make the balance negative, choose Back, confirm discard, and verify return to inventory with the saved balance unchanged. Cancel the discard prompt once and confirm the Stock Card stays open for correction.
 
 Previous database/item numbering update
 - Item numbering is section-specific: Regular, Donation, and MHMAP each begin at item number 1 and continue independently when items are added.

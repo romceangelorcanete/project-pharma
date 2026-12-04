@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../bootstrap.php';
+require_once __DIR__ . '/carry-forward.php';
 api_require_method('POST');
 $user = api_require_roles(['admin', 'pharmacist']);
 api_require_csrf();
@@ -61,7 +62,7 @@ try {
     $openingBalance = $snapshot ? (float) $snapshot['beginning_balance'] : 0.0;
     $startDate = $snapshot
         ? sprintf('%04d-%02d-01', (int) $snapshot['year'], (int) $snapshot['month'])
-        : $period . '-01';
+        : '1000-01-01';
     $endDate = (new DateTimeImmutable($period . '-01'))->modify('+1 month')->format('Y-m-d');
     $ledgerQuery = $connection->prepare(
         'SELECT movement_id, movement_type, movement_date, quantity
@@ -102,6 +103,7 @@ try {
         'before_data' => json_encode(['movementId' => $movementId, 'type' => $movement['movement_type'], 'quantity' => (float) $movement['quantity']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         'after_data' => json_encode(['voided' => true, 'reason' => $reason], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
     ]);
+    carry_forward_lot_balances($connection, $lotId, $year, $month);
     $connection->commit();
 } catch (PDOException $error) {
     if ($connection->inTransaction()) $connection->rollBack();

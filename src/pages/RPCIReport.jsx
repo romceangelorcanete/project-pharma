@@ -1,9 +1,5 @@
 import { useState } from "react";
 import MonthYearPicker from "../components/MonthYearPicker.jsx";
-import { sampleRegularRows } from "./RegularInventory.jsx";
-import { sampleDonationRows } from "./DonationInventory.jsx";
-import { sampleMhmapRows } from "./MhmapInventory.jsx";
-import useInventoryRows from "../hooks/useInventoryRows.js";
 import formatDateMDY from "../utils/formatDateMDY.js";
 import "./RPCIReport.css";
 
@@ -134,12 +130,8 @@ export default function RPCIReport({
   mhmapRows: liveMhmapRows,
 }) {
   const isDonation = reportType === "donation";
-  const section = isDonation ? "donation" : "regular";
-  const fallbackRows = isDonation ? sampleDonationRows : sampleRegularRows;
-  const [storedRows] = useInventoryRows(section, fallbackRows, stockMonth);
-  const [storedMhmapRows] = useInventoryRows("mhmap", sampleMhmapRows, stockMonth);
-  const rows = liveRows ?? storedRows;
-  const mhmapRows = liveMhmapRows ?? storedMhmapRows;
+  const rows = liveRows ?? [];
+  const mhmapRows = liveMhmapRows ?? [];
   const [preparedBy, setPreparedBy] = useState(accountName);
   const [preparedByPosition, setPreparedByPosition] = useState(() =>
     formatRpcPosition(accountPosition),

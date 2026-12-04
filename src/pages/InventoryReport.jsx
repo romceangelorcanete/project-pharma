@@ -1,10 +1,6 @@
 import { useMemo, useState } from "react";
 import MonthYearPicker from "../components/MonthYearPicker.jsx";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
-import { sampleRegularRows } from "./RegularInventory.jsx";
-import { sampleDonationRows } from "./DonationInventory.jsx";
-import { sampleMhmapRows } from "./MhmapInventory.jsx";
-import useInventoryRows from "../hooks/useInventoryRows.js";
 import formatDateMDY from "../utils/formatDateMDY.js";
 import "./InventoryReport.css";
 
@@ -181,20 +177,9 @@ export default function InventoryReport({
   mhmapRows: liveMhmapRows,
 }) {
   const [search, setSearch] = useState("");
-  const [storedRegularRows] = useInventoryRows(
-    "regular",
-    sampleRegularRows,
-    stockMonth,
-  );
-  const [storedDonationRows] = useInventoryRows(
-    "donation",
-    sampleDonationRows,
-    stockMonth,
-  );
-  const [storedMhmapRows] = useInventoryRows("mhmap", sampleMhmapRows, stockMonth);
-  const regularRows = liveRegularRows ?? storedRegularRows;
-  const donationRows = liveDonationRows ?? storedDonationRows;
-  const mhmapRows = liveMhmapRows ?? storedMhmapRows;
+  const regularRows = liveRegularRows ?? [];
+  const donationRows = liveDonationRows ?? [];
+  const mhmapRows = liveMhmapRows ?? [];
   const groups = useMemo(
     () => [
       { ...groupLabels[0], rows: regularRows },

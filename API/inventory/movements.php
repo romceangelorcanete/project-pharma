@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../bootstrap.php';
+require_once __DIR__ . '/carry-forward.php';
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 if (!in_array($method, ['GET', 'POST'], true)) {
@@ -43,16 +44,24 @@ if ($method === 'GET') {
             'end_date' => $endDate,
         ]);
         $rows = array_map(static function (array $row): array {
+            $type = str_ends_with($row['movement_type'], '_in') || $row['movement_type'] === 'in' ? 'in' : 'out';
+            $party = trim((string) ($row['counterparty'] ?? ''));
+            $reference = (string) ($row['reference'] ?? '');
+            if ($type === 'in' && $party === '' && trim($reference) !== '') {
+                // Legacy Stock Card receipts put the supplier in Reference.
+                $party = $reference;
+                $reference = '';
+            }
             return [
                 'id' => (int) $row['movement_id'],
                 'section' => strtolower($row['section']),
-                'type' => str_ends_with($row['movement_type'], '_in') || $row['movement_type'] === 'in' ? 'in' : 'out',
+                'type' => $type,
                 'date' => $row['movement_date'],
                 'quantity' => (float) $row['quantity'],
                 'itemName' => $row['item_name'],
                 'lot' => $row['lot_number'],
-                'party' => $row['counterparty'] ?? '',
-                'reference' => $row['reference'] ?? '',
+                'party' => $party,
+                'reference' => $reference,
                 'remarks' => $row['remarks'] ?? '',
                 'daysToConsume' => $row['days_to_consume'] ?? '',
                 'recordedBy' => $row['username'],
@@ -138,7 +147,7 @@ try {
     $balance = $snapshot ? (float) $snapshot['beginning_balance'] : 0.0;
     $balanceStart = $snapshot
         ? sprintf('%04d-%02d-01', (int) $snapshot['year'], (int) $snapshot['month'])
-        : $period . '-01';
+        : '1000-01-01';
     $movementTotals = $connection->prepare(
         'SELECT COALESCE(SUM(CASE WHEN movement_type IN (\'in\', \'adjustment_in\') THEN quantity
                                   WHEN movement_type IN (\'out\', \'adjustment_out\') THEN -quantity
@@ -220,6 +229,7 @@ try {
             'party' => $party,
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
     ]);
+    carry_forward_lot_balances($connection, $lotId, $year, $month);
     $connection->commit();
 } catch (PDOException $error) {
     if ($connection->inTransaction()) {
