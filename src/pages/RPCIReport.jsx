@@ -1,6 +1,7 @@
 import { useState } from "react";
 import MonthYearPicker from "../components/MonthYearPicker.jsx";
 import formatDateMDY from "../utils/formatDateMDY.js";
+import groupInventoryLots from "../utils/groupInventoryLots.js";
 import "./RPCIReport.css";
 
 function amount(value) {
@@ -130,8 +131,8 @@ export default function RPCIReport({
   mhmapRows: liveMhmapRows,
 }) {
   const isDonation = reportType === "donation";
-  const rows = liveRows ?? [];
-  const mhmapRows = liveMhmapRows ?? [];
+  const rows = groupInventoryLots(liveRows ?? []);
+  const mhmapRows = groupInventoryLots(liveMhmapRows ?? []);
   const [preparedBy, setPreparedBy] = useState(accountName);
   const [preparedByPosition, setPreparedByPosition] = useState(() =>
     formatRpcPosition(accountPosition),

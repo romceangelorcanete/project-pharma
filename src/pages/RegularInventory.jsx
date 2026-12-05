@@ -4,6 +4,7 @@ import MDYDateInput from "../components/MDYDateInput.jsx";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
 import useInventoryRows, { isCarryForwardPeriod } from "../hooks/useInventoryRows.js";
 import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
+import groupInventoryLots from "../utils/groupInventoryLots.js";
 import { reconcileStockCardEntries, timestampChangedDailyIssues } from "../utils/stockCardEntries.js";
 import { getRegularDropdownOptions } from "./regularDropdownOptions.js";
 import { requestJson } from "../services/api.js";
@@ -33,6 +34,7 @@ const blankItemForm = (period) => ({
   other: "",
   expiryDates: [""],
   lotNumbers: [""],
+  lotIds: [null],
   beginning: "",
   deliveries: [blankDelivery(period)],
   daily: {},
@@ -84,36 +86,22 @@ function regularProductKey(item) {
 export function mapRegularDatabaseRows(rows, period) {
   const [year, month] = period.split("-").map(Number);
   const daysInMonth = new Date(year, month, 0).getDate();
-  return rows.map((row) => {
-    const expiry = row.expiry
-      ? new Date(`${row.expiry}T00:00:00`).toLocaleDateString("en-US")
-      : "";
-    const deliveries = (row.deliveries || []).map((delivery) => ({
-      ...delivery,
-      date: toStockCardDate(delivery.date || ""),
-    }));
+  const mappedRows = rows.map((row) => {
+    const expiry = row.expiry ? new Date(row.expiry + "T00:00:00").toLocaleDateString("en-US") : "";
+    const deliveries = (row.deliveries || []).map((delivery) => ({ ...delivery, date: toStockCardDate(delivery.date || "") }));
     const item = {
-      no: row.stockNo ?? row.id,
-      stockNo: row.stockNo ?? "",
-      itemId: row.itemId,
-      lotId: row.lotId,
-      name: row.name,
-      unit: row.unit || "",
-      price: `₱${Number(row.price || 0).toFixed(2)}`,
-      dpri: `₱${Number(row.dpri || 0).toFixed(2)}`,
-      category: row.category || "",
-      other: row.other || "",
-      expiry,
-      lot: row.lot || "",
-      beginning: Number(row.beginning) || 0,
-      deliveries,
-      daily: row.daily || {},
-      stockCardEntries: row.stockCardEntries || [],
-      stockCardHistory: row.stockCardHistory || [],
+      no: row.stockNo ?? row.id, stockNo: row.stockNo ?? "", itemId: row.itemId, lotId: row.lotId,
+      name: row.name, unit: row.unit || "",
+      price: String.fromCharCode(8369) + Number(row.price || 0).toFixed(2),
+      dpri: String.fromCharCode(8369) + Number(row.dpri || 0).toFixed(2),
+      category: row.category || "", other: row.other || "", expiry, lot: row.lot || "",
+      beginning: Number(row.beginning) || 0, deliveries, daily: row.daily || {},
+      stockCardEntries: row.stockCardEntries || [], stockCardHistory: row.stockCardHistory || [],
     };
     const totals = calculateInventoryTotals(item, weeklyRanges, daysInMonth);
     return { ...item, ending: totals.ending, monthly: totals.monthly, weekly: totals.weekly };
   });
+  return groupInventoryLots(mappedRows);
 }
 
 export default function RegularInventory({
@@ -326,35 +314,23 @@ export default function RegularInventory({
       dpri: item.dpri ? item.dpri.replace(/[^0-9.]/g, "") : "",
       category: item.category || "",
       other: item.other || "",
-      expiryDates: String(item.expiry || "")
-        .split("\n")
-        .filter(Boolean).length
-        ? String(item.expiry || "")
-            .split("\n")
-            .filter(Boolean)
-            .map(toExpiryDateInput)
-        : [""],
-      lotNumbers: String(item.lot || "")
-        .split("\n")
-        .filter(Boolean).length
-        ? String(item.lot || "")
-            .split("\n")
-            .filter(Boolean)
-        : [""],
-      beginning: item.beginning ?? "",
-      deliveries: item.deliveries?.length
-        ? item.deliveries.map((delivery) => ({
+      expiryDates: item.lots?.length ? item.lots.map((lot) => toExpiryDateInput(lot.expiry || "")) : [String(item.expiry || "").split("\n").filter(Boolean).map(toExpiryDateInput)].flat(),
+      lotNumbers: item.lots?.length ? item.lots.map((lot) => lot.lot || "") : String(item.lot || "").split("\n").filter(Boolean).length ? String(item.lot || "").split("\n").filter(Boolean) : [""],
+      lotIds: item.lots?.length ? item.lots.map((lot) => lot.lotId ?? null) : [item.lotId ?? null],
+      beginning: item.lots?.[0]?.beginning ?? item.beginning ?? "",
+      deliveries: (item.lots?.[0]?.deliveries ?? item.deliveries)?.length
+        ? (item.lots?.[0]?.deliveries ?? item.deliveries).map((delivery) => ({
             date: toDateInput(delivery.date || ""),
             qty: delivery.qty ?? "",
             vendor: delivery.vendor || "",
             createdAt: delivery.createdAt || "",
           }))
         : [blankDelivery(stockMonth)],
-      daily: { ...(item.daily || {}) },
-      stockCardEntries: item.stockCardEntries || [],
-      ending: item.ending ?? "",
-      monthly: item.monthly ?? "",
-      weekly: weeklyRanges.map((_, index) => item.weekly?.[index] ?? 0),
+      daily: { ...(item.lots?.[0]?.daily ?? item.daily ?? {}) },
+      stockCardEntries: item.lots?.[0]?.stockCardEntries || item.stockCardEntries || [],
+      ending: item.lots?.[0]?.ending ?? item.ending ?? "",
+      monthly: item.lots?.[0]?.monthly ?? item.monthly ?? "",
+      weekly: weeklyRanges.map((_, index) => item.lots?.[0]?.weekly?.[index] ?? item.weekly?.[index] ?? 0),
     });
     setAddItemOpen(true);
   }
@@ -392,6 +368,36 @@ export default function RegularInventory({
     }));
   }
 
+  function isOnlySavedLot(index) {
+    const item = rows.find((row) => row.no === editingItemNo);
+    const lotId = Number(itemForm.lotIds?.[index]);
+    const savedLots = (itemForm.lotIds || []).filter((value) => Number(value) > 0);
+    return editingItemNo !== null && item?.itemId != null && lotId > 0 && savedLots.length <= 1;
+  }
+
+  function removeLotPair(index) {
+    if (isOnlySavedLot(index)) {
+      setDatabaseError("Keep at least one saved lot for this item. You can delete the entire item with Delete item.");
+      return;
+    }
+    setDatabaseError("");
+    setItemForm((current) => ({
+      ...current,
+      lotNumbers: current.lotNumbers.filter((_, rowIndex) => rowIndex !== index),
+      expiryDates: current.expiryDates.filter((_, rowIndex) => rowIndex !== index),
+      lotIds: (current.lotIds || []).filter((_, rowIndex) => rowIndex !== index),
+    }));
+  }
+
+  function addLotPair() {
+    setItemForm((current) => ({
+      ...current,
+      lotNumbers: [...current.lotNumbers, ""],
+      expiryDates: [...current.expiryDates, ""],
+      lotIds: [...(current.lotIds || []), null],
+    }));
+  }
+
   function updateDaily(day, value) {
     setItemForm((current) => ({
       ...current,
@@ -424,12 +430,12 @@ export default function RegularInventory({
       );
       return;
     }
-    const lotNumbers = itemForm.lotNumbers.map((lot) => lot.trim()).filter(Boolean);
-    const expiryDates = itemForm.expiryDates.map((expiry) => expiry.trim()).filter(Boolean);
-    if (lotNumbers.length > 1 || expiryDates.length > 1) {
-      setDatabaseError("For this first database test, enter one lot and one expiry date per item.");
-      return;
-    }
+    const lotEntries = itemForm.lotNumbers.map((lot, index) => ({
+      lotId: itemForm.lotIds?.[index] ?? null,
+      lotNumber: lot.trim(),
+      // Date inputs already provide ISO YYYY-MM-DD, which the API requires.
+      expiryDate: itemForm.expiryDates[index]?.trim() || "",
+    })).filter((entry) => entry.lotNumber || entry.expiryDate);
     const existingForEdit = rows.find((item) => item.no === editingItemNo);
     const normalizeDeliveries = (deliveries) => deliveries
       .filter((delivery) => Number(delivery.qty) > 0 || delivery.vendor.trim())
@@ -475,14 +481,8 @@ export default function RegularInventory({
       dpri: itemForm.dpri ? `\u20B1${Number(itemForm.dpri).toFixed(2)}` : "",
       category: itemForm.category.trim(),
       other: itemForm.other.trim(),
-      expiry: itemForm.expiryDates
-        .map((expiry) => toExpiryStockValue(expiry.trim()))
-        .filter(Boolean)
-        .join("\n"),
-      lot: itemForm.lotNumbers
-        .map((lot) => lot.trim())
-        .filter(Boolean)
-        .join("\n"),
+      expiry: lotEntries.map((entry) => entry.expiryDate).join("\n"),
+      lot: lotEntries.map((entry) => entry.lotNumber).join("\n"),
       beginning,
       deliveries,
       daily: {
@@ -527,8 +527,8 @@ export default function RegularInventory({
         Object.assign(payload, {
           itemId: existing.itemId,
           lotId: existing.lotId,
-          lotNumber: lotNumbers[0] || "",
-          expiryDate: expiryDates[0] || "",
+          lotNumber: lotEntries.find((entry) => Number(entry.lotId) === Number(existing.lotId))?.lotNumber || "",
+          expiryDate: lotEntries.find((entry) => Number(entry.lotId) === Number(existing.lotId))?.expiryDate || "",
           beginningBalance: beginning,
           item: {
             name: newItem.name,
@@ -537,9 +537,13 @@ export default function RegularInventory({
             dpriPrice: Number(itemForm.dpri) || 0,
             category: newItem.category,
             otherCategory: newItem.other,
-            lotNumber: lotNumbers[0] || "",
-            expiryDate: expiryDates[0] || "",
+            lotNumber: lotEntries.find((entry) => Number(entry.lotId) === Number(existing.lotId))?.lotNumber || "",
+            expiryDate: lotEntries.find((entry) => Number(entry.lotId) === Number(existing.lotId))?.expiryDate || "",
           },
+          additionalLots: lotEntries.filter((entry) => Number(entry.lotId) !== Number(existing.lotId)),
+          removedLotIds: (existing.lots || [])
+            .map((lot) => Number(lot.lotId))
+            .filter((id) => id > 0 && !lotEntries.some((entry) => Number(entry.lotId) === id)),
           knownMovementIds: (existing.stockCardEntries || [])
             .map((entry) => Number(entry.movementId))
             .filter((id) => Number.isInteger(id) && id > 0),
@@ -557,7 +561,7 @@ export default function RegularInventory({
         });
       } else {
         Object.assign(payload, {
-          lots: [{ lotNumber: lotNumbers[0] || "", expiryDate: expiryDates[0] || "", beginningBalance: beginning }],
+          lots: lotEntries.map((entry, index) => ({ lotNumber: entry.lotNumber, expiryDate: entry.expiryDate, beginningBalance: index === 0 ? beginning : 0 })),
         });
       }
       await requestJson(savingExisting ? "/api/inventory/save-stock-card.php" : "/api/inventory/create.php", {
@@ -751,7 +755,7 @@ export default function RegularInventory({
                 <h2 id="regular-add-item-title">
                   {editingItemNo === null ? "Add item" : "Edit item"}
                 </h2>
-                <p>New items save to MySQL. For this first connection, enter one lot and leave delivery and consumption blank.</p>
+                <p>New items save to MySQL. Add a matching lot number and expiry date for each lot. Beginning balance applies to the first lot; use Stock Movements to add stock to other lots.</p>
               </div>
             </div>
             {databaseError && (
@@ -902,14 +906,9 @@ export default function RegularInventory({
                           type="button"
                           className="regular-remove-delivery"
                           aria-label={`Remove lot number ${index + 1}`}
-                          onClick={() =>
-                            setItemForm((current) => ({
-                              ...current,
-                              lotNumbers: current.lotNumbers.filter(
-                                (_, rowIndex) => rowIndex !== index,
-                              ),
-                            }))
-                          }
+                          disabled={isOnlySavedLot(index)}
+                          title={isOnlySavedLot(index) ? "Keep at least one saved lot for this item." : "Remove this lot and its matching expiry date."}
+                          onClick={() => removeLotPair(index)}
                         >
                           Remove
                         </button>
@@ -919,12 +918,7 @@ export default function RegularInventory({
                   <button
                     type="button"
                     className="regular-add-delivery"
-                    onClick={() =>
-                      setItemForm((current) => ({
-                        ...current,
-                        lotNumbers: [...current.lotNumbers, ""],
-                      }))
-                    }
+                    onClick={addLotPair}
                   >
                     + Add lot number
                   </button>
@@ -951,14 +945,9 @@ export default function RegularInventory({
                           type="button"
                           className="regular-remove-delivery"
                           aria-label={`Remove expiry date ${index + 1}`}
-                          onClick={() =>
-                            setItemForm((current) => ({
-                              ...current,
-                              expiryDates: current.expiryDates.filter(
-                                (_, rowIndex) => rowIndex !== index,
-                              ),
-                            }))
-                          }
+                          disabled={isOnlySavedLot(index)}
+                          title={isOnlySavedLot(index) ? "Keep at least one saved lot for this item." : "Remove this expiry and its matching lot number."}
+                          onClick={() => removeLotPair(index)}
                         >
                           Remove
                         </button>
@@ -968,12 +957,7 @@ export default function RegularInventory({
                   <button
                     type="button"
                     className="regular-add-delivery"
-                    onClick={() =>
-                      setItemForm((current) => ({
-                        ...current,
-                        expiryDates: [...current.expiryDates, ""],
-                      }))
-                    }
+                    onClick={addLotPair}
                   >
                     + Add expiry date
                   </button>

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import MonthYearPicker from "../components/MonthYearPicker.jsx";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
 import formatDateMDY from "../utils/formatDateMDY.js";
+import groupInventoryLots from "../utils/groupInventoryLots.js";
 import "./InventoryReport.css";
 
 const groupLabels = [
@@ -177,9 +178,9 @@ export default function InventoryReport({
   mhmapRows: liveMhmapRows,
 }) {
   const [search, setSearch] = useState("");
-  const regularRows = liveRegularRows ?? [];
-  const donationRows = liveDonationRows ?? [];
-  const mhmapRows = liveMhmapRows ?? [];
+  const regularRows = groupInventoryLots(liveRegularRows ?? []);
+  const donationRows = groupInventoryLots(liveDonationRows ?? []);
+  const mhmapRows = groupInventoryLots(liveMhmapRows ?? []);
   const groups = useMemo(
     () => [
       { ...groupLabels[0], rows: regularRows },

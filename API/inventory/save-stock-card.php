@@ -16,6 +16,36 @@ $beginning = $body['beginningBalance'] ?? null;
 $entries = $body['entries'] ?? null;
 $knownIds = $body['knownMovementIds'] ?? [];
 $itemData = $body['item'] ?? null;
+$additionalLots = $body['additionalLots'] ?? [];
+$removedLotIdsInput = $body['removedLotIds'] ?? [];
+$removedLotIds = [];
+if (!is_array($removedLotIdsInput) || count($removedLotIdsInput) > 100) {
+    api_json(422, ['error' => 'Provide no more than 100 lots to remove.']);
+}
+foreach ($removedLotIdsInput as $removedLotIdInput) {
+    $removedLotId = filter_var($removedLotIdInput, FILTER_VALIDATE_INT);
+    if ($removedLotId === false || $removedLotId === null || $removedLotId < 1) {
+        api_json(422, ['error' => 'A lot selected for removal is invalid.']);
+    }
+    $removedLotIds[] = $removedLotId;
+}
+$removedLotIds = array_values(array_unique($removedLotIds));
+if (!is_array($additionalLots) || count($additionalLots) > 100) {
+    api_json(422, ['error' => 'Provide no more than 100 additional lots.']);
+}
+$normalizedAdditionalLots = [];
+foreach ($additionalLots as $additionalLot) {
+    if (!is_array($additionalLot)) api_json(422, ['error' => 'Each additional lot must be an object.']);
+    $additionalLotId = filter_var($additionalLot['lotId'] ?? null, FILTER_VALIDATE_INT);
+    $additionalLotId = ($additionalLotId === false || $additionalLotId === null || $additionalLotId < 1) ? null : $additionalLotId;
+    $number = trim(is_string($additionalLot['lotNumber'] ?? null) ? $additionalLot['lotNumber'] : '');
+    $expiry = trim(is_string($additionalLot['expiryDate'] ?? null) ? $additionalLot['expiryDate'] : '');
+    if (mb_strlen($number) > 100) api_json(422, ['error' => 'Lot number must be 100 characters or fewer.']);
+    if ($expiry !== '' && (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $expiry) || !checkdate((int) substr($expiry, 5, 2), (int) substr($expiry, 8, 2), (int) substr($expiry, 0, 4)))) {
+        api_json(422, ['error' => 'Expiry date must be a valid date in YYYY-MM-DD format.']);
+    }
+    if ($number !== '' || $expiry !== '') $normalizedAdditionalLots[] = ['lotId' => $additionalLotId, 'number' => $number, 'expiry' => $expiry];
+}
 
 if (!isset($sections[$sectionKey]) || $itemId === false || $itemId < 1 || $lotId === false || $lotId < 1) {
     api_json(422, ['error' => 'A saved item and lot are required for this Stock Card.']);
@@ -136,6 +166,103 @@ try {
     if (!$lot || $lot['section'] !== $sections[$sectionKey]) {
         $connection->rollBack();
         api_json(404, ['error' => 'The item lot was not found in that section.']);
+    }
+
+    if ($removedLotIds) {
+        $activeLotIdsQuery = $connection->prepare(
+            'SELECT lot_id FROM item_lots WHERE item_id = :item_id AND is_active = 1 FOR UPDATE'
+        );
+        $activeLotIdsQuery->execute(['item_id' => $itemId]);
+        $remainingSavedLots = array_filter(
+            array_map('intval', $activeLotIdsQuery->fetchAll(PDO::FETCH_COLUMN)),
+            static fn (int $activeLotId): bool => !in_array($activeLotId, $removedLotIds, true)
+        );
+        $hasNewLot = count(array_filter($normalizedAdditionalLots, static fn (array $entry): bool => $entry['lotId'] === null)) > 0;
+        if (!$remainingSavedLots && !$hasNewLot) {
+            $connection->rollBack();
+            api_json(409, ['error' => 'Keep at least one lot for this item. Add a replacement lot before removing the rest.']);
+        }
+        $removedLotQuery = $connection->prepare(
+            'SELECT lot_id, lot_number FROM item_lots
+             WHERE lot_id = :lot_id AND item_id = :item_id AND is_active = 1 FOR UPDATE'
+        );
+        $usageQuery = $connection->prepare(
+            'SELECT
+                (SELECT COUNT(*) FROM stock_movements
+                 WHERE lot_id = :movement_lot_id AND voided_at IS NULL) AS active_movements,
+                (SELECT COUNT(*) FROM monthly_balances
+                 WHERE lot_id = :balance_lot_id AND ABS(beginning_balance) > 0.0005) AS nonzero_balances'
+        );
+        $deactivateLot = $connection->prepare(
+            'UPDATE item_lots SET is_active = 0
+             WHERE lot_id = :lot_id AND item_id = :item_id AND is_active = 1'
+        );
+        foreach ($removedLotIds as $removedLotId) {
+            $removedLotQuery->execute(['lot_id' => $removedLotId, 'item_id' => $itemId]);
+            $removedLot = $removedLotQuery->fetch();
+            if (!$removedLot) {
+                $connection->rollBack();
+                api_json(409, ['error' => 'A lot selected for removal is no longer active. Refresh the inventory and try again.']);
+            }
+            $usageQuery->execute([
+                'movement_lot_id' => $removedLotId,
+                'balance_lot_id' => $removedLotId,
+            ]);
+            $usage = $usageQuery->fetch();
+            if ((int) $usage['active_movements'] > 0 || (int) $usage['nonzero_balances'] > 0) {
+                $connection->rollBack();
+                api_json(409, ['error' => 'Lot ' . ($removedLot['lot_number'] ?: $removedLotId) . ' has stock or movement history and cannot be removed. Keep it and edit its details instead.']);
+            }
+            $deactivateLot->execute(['lot_id' => $removedLotId, 'item_id' => $itemId]);
+        }
+    }
+
+    if ($normalizedAdditionalLots) {
+        $findLot = $connection->prepare(
+            'SELECT lot_id FROM item_lots WHERE item_id = :item_id
+             AND lot_number <=> :lot_number AND expiry_date <=> :expiry_date
+             AND is_active = 1 LIMIT 1'
+        );
+        $insertLot = $connection->prepare(
+            'INSERT INTO item_lots (item_id, lot_number, expiry_date, created_by)
+             VALUES (:item_id, :lot_number, :expiry_date, :created_by)'
+        );
+        $insertBalance = $connection->prepare(
+            'INSERT INTO monthly_balances (lot_id, year, month, beginning_balance, recorded_by)
+             VALUES (:lot_id, :year, :month, 0, :recorded_by)'
+        );
+        $updateExistingLot = $connection->prepare(
+            'UPDATE item_lots SET lot_number = :lot_number, expiry_date = :expiry_date
+             WHERE lot_id = :lot_id AND item_id = :item_id AND is_active = 1'
+        );
+        foreach ($normalizedAdditionalLots as $additionalLot) {
+            $bindings = [
+                'item_id' => $itemId,
+                'lot_number' => $additionalLot['number'] === '' ? null : $additionalLot['number'],
+                'expiry_date' => $additionalLot['expiry'] === '' ? null : $additionalLot['expiry'],
+            ];
+            if ($additionalLot['lotId'] !== null) {
+                $existingLot = $connection->prepare(
+                    'SELECT lot_id FROM item_lots WHERE lot_id = :lot_id AND item_id = :item_id AND is_active = 1 FOR UPDATE'
+                );
+                $existingLot->execute(['lot_id' => $additionalLot['lotId'], 'item_id' => $itemId]);
+                if ($existingLot->fetchColumn() === false) {
+                    $connection->rollBack();
+                    api_json(409, ['error' => 'One of the item lots changed. Refresh the inventory and try again.']);
+                }
+                $updateExistingLot->execute($bindings + ['lot_id' => $additionalLot['lotId']]);
+                continue;
+            }
+            $findLot->execute($bindings);
+            if ($findLot->fetchColumn() !== false) continue;
+            $insertLot->execute($bindings + ['created_by' => $user['id']]);
+            $insertBalance->execute([
+                'lot_id' => (int) $connection->lastInsertId(),
+                'year' => $year,
+                'month' => $monthNumber,
+                'recorded_by' => $user['id'],
+            ]);
+        }
     }
 
     if ($itemMetadata !== null) {

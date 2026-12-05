@@ -10,6 +10,7 @@ import MonthlyConsumption from "./MonthlyConsumption.jsx";
 import InventoryReport from "./InventoryReport.jsx";
 import RPCIReport from "./RPCIReport.jsx";
 import StockMovements from "./StockMovements.jsx";
+import HelpCenter from "./HelpCenter.jsx";
 import MonthYearPicker from "../components/MonthYearPicker.jsx";
 import { requestJson } from "../services/api.js";
 import useInventoryRows from "../hooks/useInventoryRows.js";
@@ -27,6 +28,7 @@ const dashboardSectionKeys = [
   "account-settings",
   "user-management",
   "stock-movements",
+  "help-center",
 ];
 
 function SidebarIcon({ name }) {
@@ -87,6 +89,12 @@ function SidebarIcon({ name }) {
         <circle cx="8" cy="6" r="1.7" fill="white" />
         <circle cx="15" cy="12" r="1.7" fill="white" />
         <circle cx="10" cy="18" r="1.7" fill="white" />
+      </>
+    ),
+    help: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9.7 9a2.4 2.4 0 1 1 4.2 1.6c-1 .9-1.9 1.3-1.9 2.8M12 17h.01" />
       </>
     ),
   };
@@ -793,6 +801,15 @@ export default function AdminDashboard({
             <SidebarIcon name="movement" />
             <span className="sidebar-label">Stock Movements</span>
           </button>
+          <button
+            className={`sidebar-link ${activeSection === "help-center" ? "active" : ""}`}
+            title="Help Center"
+            type="button"
+            onClick={() => navigateToSection("help-center")}
+          >
+            <SidebarIcon name="help" />
+            <span className="sidebar-label">Help Center</span>
+          </button>
           <div className={`sidebar-group ${reportsMenuOpen ? "is-open" : ""}`}>
             <button
               className="sidebar-link sidebar-parent"
@@ -1415,6 +1432,10 @@ export default function AdminDashboard({
             stockMonth={stockMonth}
             onStockMonthChange={setStockMonth}
           />
+        )}
+
+        {activeSection === "help-center" && (
+          <HelpCenter onNavigate={navigateToSection} />
         )}
 
         {activeSection === "monthly-consumption" && (

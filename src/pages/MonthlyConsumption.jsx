@@ -324,12 +324,12 @@ function combineYearRows(rowsByMonth) {
   const itemsById = new Map();
   rowsByMonth.forEach((rows, monthIndex) => {
     rows.forEach((item) => {
-      const id = String(item.lotId ?? item.itemId ?? item.no ?? item.id ?? item.name);
+      const id = String(item.itemId ?? item.stockNo ?? item.no ?? item.id ?? item.name);
       const current = itemsById.get(id) || {
         ...item,
         monthlyByMonth: Array(12).fill(0),
       };
-      current.monthlyByMonth[monthIndex] = Number(item.monthly) || 0;
+      current.monthlyByMonth[monthIndex] += Number(item.monthly) || 0;
       if (item.dpri) current.dpri = item.dpri;
       itemsById.set(id, current);
     });

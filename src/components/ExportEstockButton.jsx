@@ -3,6 +3,7 @@ import { createEstockWorkbook } from "../utils/xlsxTemplateExport.js";
 import { preloadEstockTemplate } from "../utils/xlsxTemplateExport.js";
 import { requestJson } from "../services/api.js";
 import formatDateMDY from "../utils/formatDateMDY.js";
+import groupInventoryLots from "../utils/groupInventoryLots.js";
 
 const weeklyRanges = [[1, 7], [8, 14], [15, 21], [22, 28], [29, 31]];
 
@@ -24,14 +25,14 @@ async function buildAnnualRows(section, selectedRows, selectedPeriod, year) {
     const period = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
     const monthRows = rowsByMonth[monthIndex];
     for (const item of monthRows) {
-      const id = String(item.lotId ?? item.itemId ?? item.no ?? item.id ?? item.name);
+      const id = String(item.itemId ?? item.stockNo ?? item.no ?? item.id ?? item.name);
       const current = itemsById.get(id) || {
         ...item,
         monthlyByMonth: Array(12).fill(0),
       };
       // Preserve the selected month's current item metadata for the workbook row.
       if (period === selectedPeriod) Object.assign(current, item);
-      current.monthlyByMonth[monthIndex] = Number(item.monthly) || 0;
+      current.monthlyByMonth[monthIndex] += Number(item.monthly) || 0;
       if (item.dpri) current.dpri = item.dpri;
       itemsById.set(id, current);
     }
@@ -42,7 +43,7 @@ async function buildAnnualRows(section, selectedRows, selectedPeriod, year) {
 function mapExportRows(rows, stockMonth) {
   const [year, month] = stockMonth.split("-").map(Number);
   const daysInMonth = new Date(year, month, 0).getDate();
-  return rows.map((row) => {
+  return groupInventoryLots(rows.map((row) => {
     const daily = row.daily || {};
     const weekly = weeklyRanges.map(([start, configuredEnd]) => {
       const end = Math.min(configuredEnd, daysInMonth);
@@ -62,7 +63,7 @@ function mapExportRows(rows, stockMonth) {
       daily,
       weekly,
     };
-  });
+  }));
 }
 
 export default function ExportEstockButton({

@@ -1,6 +1,15 @@
 JVGH PHARMACY INVENTORY SYSTEM - TASK UPDATE
 Updated: December 4, 2026
 
+LATEST UPDATE - MULTIPLE LOTS AND EXPIRY DATES
+
+STATUS: IMPLEMENTED - Regular, Donation, and MHMAP can save multiple lot numbers with matching expiry dates to MySQL when creating or editing an item. PHP syntax check and production build passed.
+
+- Removed the first-connection restriction that blocked more than one lot or expiry date.
+- New item creation sends every lot/date pair to the database; the single Beginning Balance applies to the first lot, and added lots start at zero.
+- Item edits can add extra lot/date pairs. Existing pairs are checked before insert to avoid duplicates.
+- Other lots can receive starting stock through Stock Movements.
+
 LATEST UPDATE - YEAR-TO-DATE AVERAGE MONTHLY CONSUMPTION
 
 STATUS: IMPLEMENTED - Average Monthly Consumption is Total Consumption divided by the selected month number in the page and in Excel. `npm.cmd run build` passed.
@@ -532,3 +541,10 @@ Inventory report loading and export accuracy - December 3, 2026
 - Removed complete shared-formula groups from the exported Inventory Report sheet before updating it, preventing Excel repair warnings after status formulas are replaced.
 - Hid cached Regular, Donation, and MHMAP inventory rows while the selected-month database request is pending; the pages now show a loading message until live rows arrive.
 
+- Displayed multiple lots for a medicine on one inventory row, with expiry dates and lot numbers kept on matching lines; summed the lots' balances and consumption for the row, while keeping lot-specific database movements intact.
+- Updated the Regular, Donation, and MHMAP edit forms to retain the matching lot/expiry pairs when saving changes.
+- Fixed expiry-date saves to send the date picker's ISO value (YYYY-MM-DD) to the API, instead of converting it to the display format and triggering a validation error.
+- Matched Regular's expiry-year colors and dashed separators on stacked expiry and lot-number lines in Donation and MHMAP stock cards.
+- Made lot/expiry removal operate as a matched pair in Regular, Donation, and MHMAP and persist removed lots as inactive in MySQL; removal is rejected when a lot still has nonzero saved balance or active movement history.
+- Added a responsive Help Center entry in the sidebar with searchable Tagalog guides for adding and editing inventory, lot/expiry pairs, stock movements, daily consumption, monthly balances, Stock Cards, reports, and Excel export.
+- Refined the Help Center with category filters, quick links, and an accessible single-open accordion with responsive step layouts.

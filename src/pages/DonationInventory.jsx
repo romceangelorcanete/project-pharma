@@ -27,6 +27,7 @@ const blankForm = () => ({
   unit: "",
   expiryDates: [""],
   lotNumbers: [""],
+  lotIds: [null],
   beginning: "",
   deliveries: [blankDelivery()],
   daily: {},
@@ -250,35 +251,27 @@ export default function DonationInventory({
 
   function beginEditItem(item) {
     setEditingNo(item.no);
-    const expiryDates = String(item.expiry || "")
-      .split("\n")
-      .filter(Boolean)
-      .map(expiryToInput);
+    const expiryDates = item.lots?.length ? item.lots.map((lot) => expiryToInput(lot.expiry || "")) : String(item.expiry || "").split("\n").filter(Boolean).map(expiryToInput);
     setItemForm({
       name: item.name || "",
       unit: item.unit || "",
       expiryDates: expiryDates.length ? expiryDates : [""],
-      lotNumbers: String(item.lot || "")
-        .split("\n")
-        .filter(Boolean).length
-        ? String(item.lot || "")
-            .split("\n")
-            .filter(Boolean)
-        : [""],
-      beginning: item.beginning ?? "",
-      deliveries: item.deliveries?.length
-        ? item.deliveries.map((delivery) => ({
+      lotNumbers: item.lots?.length ? item.lots.map((lot) => lot.lot || "") : String(item.lot || "").split("\n").filter(Boolean).length ? String(item.lot || "").split("\n").filter(Boolean) : [""],
+      lotIds: item.lots?.length ? item.lots.map((lot) => lot.lotId ?? null) : [item.lotId ?? null],
+      beginning: item.lots?.[0]?.beginning ?? item.beginning ?? "",
+      deliveries: (item.lots?.[0]?.deliveries ?? item.deliveries)?.length
+        ? (item.lots?.[0]?.deliveries ?? item.deliveries).map((delivery) => ({
             date: dateToInput(delivery.date || ""),
             qty: delivery.qty ?? "",
             vendor: delivery.vendor || "",
           createdAt: delivery.createdAt || "",
           }))
         : [blankDelivery()],
-      daily: { ...(item.daily || {}) },
-      stockCardEntries: item.stockCardEntries || [],
-      ending: item.ending ?? "",
-      monthly: item.monthly ?? "",
-      weekly: weeklyRanges.map((_, index) => item.weekly?.[index] ?? 0),
+      daily: { ...(item.lots?.[0]?.daily ?? item.daily ?? {}) },
+      stockCardEntries: item.lots?.[0]?.stockCardEntries || item.stockCardEntries || [],
+      ending: item.lots?.[0]?.ending ?? item.ending ?? "",
+      monthly: item.lots?.[0]?.monthly ?? item.monthly ?? "",
+      weekly: weeklyRanges.map((_, index) => item.lots?.[0]?.weekly?.[index] ?? item.weekly?.[index] ?? 0),
     });
     setItemFormOpen(true);
   }
@@ -296,15 +289,45 @@ export default function DonationInventory({
     }));
   }
 
+  function isOnlySavedLot(index) {
+    const item = rows.find((row) => row.no === editingNo);
+    const lotId = Number(itemForm.lotIds?.[index]);
+    const savedLots = (itemForm.lotIds || []).filter((value) => Number(value) > 0);
+    return editingNo !== null && item?.itemId != null && lotId > 0 && savedLots.length <= 1;
+  }
+
+  function removeLotPair(index) {
+    if (isOnlySavedLot(index)) {
+      setDatabaseError("Keep at least one saved lot for this item. You can delete the entire item with Delete item.");
+      return;
+    }
+    setDatabaseError("");
+    setItemForm((current) => ({
+      ...current,
+      lotNumbers: current.lotNumbers.filter((_, rowIndex) => rowIndex !== index),
+      expiryDates: current.expiryDates.filter((_, rowIndex) => rowIndex !== index),
+      lotIds: (current.lotIds || []).filter((_, rowIndex) => rowIndex !== index),
+    }));
+  }
+
+  function addLotPair() {
+    setItemForm((current) => ({
+      ...current,
+      lotNumbers: [...current.lotNumbers, ""],
+      expiryDates: [...current.expiryDates, ""],
+      lotIds: [...(current.lotIds || []), null],
+    }));
+  }
+
   async function saveItem(event) {
     event.preventDefault();
     setDatabaseError("");
-    const lotNumbers = itemForm.lotNumbers.map((lot) => lot.trim()).filter(Boolean);
-    const expiryDates = itemForm.expiryDates.map((date) => date.trim()).filter(Boolean);
-    if (lotNumbers.length > 1 || expiryDates.length > 1) {
-      setDatabaseError("For this first database test, enter one lot and one expiry date per item.");
-      return;
-    }
+    const lotEntries = itemForm.lotNumbers.map((lot, index) => ({
+      lotId: itemForm.lotIds?.[index] ?? null,
+      lotNumber: lot.trim(),
+      // Date inputs already provide ISO YYYY-MM-DD, which the API requires.
+      expiryDate: itemForm.expiryDates[index]?.trim() || "",
+    })).filter((entry) => entry.lotNumber || entry.expiryDate);
     const existingForEdit = rows.find((item) => item.no === editingNo);
     const normalizeDeliveries = (entries) => entries
       .filter((delivery) => Number(delivery.qty) > 0 || delivery.vendor.trim())
@@ -352,14 +375,8 @@ export default function DonationInventory({
         Math.max(0, ...rows.map((item) => Number(item.no) || 0)) + 1,
       name: itemForm.name.trim(),
       unit: itemForm.unit,
-      expiry: itemForm.expiryDates
-        .map((date) => expiryToStock(date))
-        .filter(Boolean)
-        .join("\n"),
-      lot: itemForm.lotNumbers
-        .map((lot) => lot.trim())
-        .filter(Boolean)
-        .join("\n"),
+      expiry: lotEntries.map((entry) => entry.expiryDate).join("\n"),
+      lot: lotEntries.map((entry) => entry.lotNumber).join("\n"),
       beginning,
       deliveries,
       daily,
@@ -393,15 +410,19 @@ export default function DonationInventory({
         Object.assign(payload, {
           itemId: existing.itemId,
           lotId: existing.lotId,
-          lotNumber: lotNumbers[0] || "",
-          expiryDate: expiryDates[0] || "",
+          lotNumber: lotEntries.find((entry) => Number(entry.lotId) === Number(existing.lotId))?.lotNumber || "",
+          expiryDate: lotEntries.find((entry) => Number(entry.lotId) === Number(existing.lotId))?.expiryDate || "",
           beginningBalance: beginning,
           item: {
             name: newItem.name,
             unit: newItem.unit,
-            lotNumber: lotNumbers[0] || "",
-            expiryDate: expiryDates[0] || "",
+            lotNumber: lotEntries.find((entry) => Number(entry.lotId) === Number(existing.lotId))?.lotNumber || "",
+            expiryDate: lotEntries.find((entry) => Number(entry.lotId) === Number(existing.lotId))?.expiryDate || "",
           },
+          additionalLots: lotEntries.filter((entry) => Number(entry.lotId) !== Number(existing.lotId)),
+          removedLotIds: (existing.lots || [])
+            .map((lot) => Number(lot.lotId))
+            .filter((id) => id > 0 && !lotEntries.some((entry) => Number(entry.lotId) === id)),
           knownMovementIds: (existing.stockCardEntries || [])
             .map((entry) => Number(entry.movementId))
             .filter((id) => Number.isInteger(id) && id > 0),
@@ -419,7 +440,7 @@ export default function DonationInventory({
         });
       } else {
         Object.assign(payload, {
-          lots: [{ lotNumber: lotNumbers[0] || "", expiryDate: expiryDates[0] || "", beginningBalance: beginning }],
+          lots: lotEntries.map((entry, index) => ({ lotNumber: entry.lotNumber, expiryDate: entry.expiryDate, beginningBalance: index === 0 ? beginning : 0 })),
         });
       }
       await requestJson(savingExisting ? "/api/inventory/save-stock-card.php" : "/api/inventory/create.php", {
@@ -614,7 +635,7 @@ export default function DonationInventory({
                     ? `Add ${pageLabel.toLowerCase()} item`
                     : `Edit ${pageLabel.toLowerCase()} item`}
                 </h2>
-                <p>New items save to MySQL. For this first connection, enter one lot and leave delivery and consumption blank.</p>
+                <p>New items save to MySQL. Add a matching lot number and expiry date for each lot. Beginning balance applies to the first lot; use Stock Movements to add stock to other lots.</p>
               </div>
             </div>
             {databaseError && <p role="alert" style={{ color: "#b42318", fontSize: 12, margin: "12px 0 0" }}>{databaseError}</p>}
@@ -684,14 +705,9 @@ export default function DonationInventory({
                           type="button"
                           className="regular-remove-delivery"
                           aria-label={`Remove lot number ${index + 1}`}
-                          onClick={() =>
-                            setItemForm((current) => ({
-                              ...current,
-                              lotNumbers: current.lotNumbers.filter(
-                                (_, rowIndex) => rowIndex !== index,
-                              ),
-                            }))
-                          }
+                          disabled={isOnlySavedLot(index)}
+                          title={isOnlySavedLot(index) ? "Keep at least one saved lot for this item." : "Remove this lot and its matching expiry date."}
+                          onClick={() => removeLotPair(index)}
                         >
                           Remove
                         </button>
@@ -701,12 +717,7 @@ export default function DonationInventory({
                   <button
                     type="button"
                     className="regular-add-delivery"
-                    onClick={() =>
-                      setItemForm((current) => ({
-                        ...current,
-                        lotNumbers: [...current.lotNumbers, ""],
-                      }))
-                    }
+                    onClick={addLotPair}
                   >
                     + Add lot number
                   </button>
@@ -740,14 +751,9 @@ export default function DonationInventory({
                         <button
                           type="button"
                           className="regular-remove-delivery"
-                          onClick={() =>
-                            setItemForm((current) => ({
-                              ...current,
-                              expiryDates: current.expiryDates.filter(
-                                (_, rowIndex) => rowIndex !== index,
-                              ),
-                            }))
-                          }
+                          disabled={isOnlySavedLot(index)}
+                          title={isOnlySavedLot(index) ? "Keep at least one saved lot for this item." : "Remove this expiry and its matching lot number."}
+                          onClick={() => removeLotPair(index)}
                         >
                           Remove
                         </button>
@@ -757,12 +763,7 @@ export default function DonationInventory({
                   <button
                     type="button"
                     className="regular-add-delivery"
-                    onClick={() =>
-                      setItemForm((current) => ({
-                        ...current,
-                        expiryDates: [...current.expiryDates, ""],
-                      }))
-                    }
+                    onClick={addLotPair}
                   >
                     + Add expiry date
                   </button>

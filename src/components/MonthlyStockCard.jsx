@@ -157,14 +157,10 @@ export default function MonthlyStockCard({
                   <td className="ledger-other">{item.other}</td>
                 </>
               )}
-              <td
-                className={`ledger-expiry ${regular ? "ledger-expiry-colored" : ""}`}
-              >
-                {regular
-                  ? String(item.expiry || "")
-                      .split("\n")
-                      .filter(Boolean)
-                      .map((expiry, index) => {
+              <td className="ledger-expiry ledger-expiry-colored">
+                {String(item.expiry || "")
+                  .split("\n")
+                  .map((expiry, index) => {
                         const yearMatch = expiry.match(/(\d{4})\s*$/);
                         const expiryYear = yearMatch
                           ? Number(yearMatch[1])
@@ -183,10 +179,17 @@ export default function MonthlyStockCard({
                             {expiry}
                           </span>
                         );
-                      })
-                  : item.expiry}
+                  })}
               </td>
-              <td className="ledger-lot">{item.lot}</td>
+              <td className="ledger-lot ledger-lot-stacked">
+                {String(item.lot || "")
+                  .split("\n")
+                  .map((lot, index) => (
+                    <span className="ledger-lot-number" key={`${lot}-${index}`}>
+                      {lot}
+                    </span>
+                  ))}
+              </td>
               <td className="ledger-beginning">{item.beginning}</td>
               <td className="ledger-delivery ledger-multiline">
                 {item.deliveries.map((entry, index) => (
