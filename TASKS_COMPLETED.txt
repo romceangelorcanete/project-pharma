@@ -1,9 +1,19 @@
 JVGH PHARMACY INVENTORY SYSTEM - TASK UPDATE
 Updated: December 4, 2026
 
+LATEST UPDATE - YEAR-TO-DATE AVERAGE MONTHLY CONSUMPTION
+
+STATUS: IMPLEMENTED - Average Monthly Consumption is Total Consumption divided by the selected month number in the page and in Excel. `npm.cmd run build` passed.
+
+- January uses Total Consumption / 1; February uses Total Consumption / 2; March uses Total Consumption / 3, continuing through December. January of the next year resets to /1.
+- The annual Total Consumption column remains the sum of all 12 month cells; Average Monthly Consumption divides that total by the selected month number.
+- The Excel export writes a row formula such as `=Q4/2` to Average Monthly Consumption for Regular, Donation, and MHMAP, matching the selected month.
+- Cleared shared formula groups on the Monthly Consumption worksheet before updating values, then rebuilt the Total Price, Total Consumption, and Average Monthly Consumption formulas for exported item rows to prevent Excel's shared-formula repair warning.
+- Annual export rows now use the same lot/item identity as the page so items with separate lots do not get merged into a different average.
+
 LATEST UPDATE - REMOVE LOCAL SAMPLE INVENTORY ROWS
 
-STATUS: IMPLEMENTED - Regular, Donation, and MHMAP inventory/report data now come from the MySQL API. A build or live database verification has not been run after this cleanup.
+STATUS: IMPLEMENTED - Regular, Donation, and MHMAP inventory/report data now come from the MySQL API. The local MySQL connection was verified with `SELECT 1`; full live app and export behavior still needs user verification.
 
 - Removed the old localStorage inventory-row fallback. On app startup, the obsolete `pharma-sample-inventory:*` and `pharma-sample-stock-movements` entries are deleted; inventory rows are no longer read from or saved to localStorage.
 - Removed hard-coded sample inventory exports and the unused sample stock-movement storage helper.

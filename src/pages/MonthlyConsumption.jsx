@@ -18,9 +18,9 @@ const monthNames = [
   "December",
 ];
 const sections = [
-  { id: "regular", label: "Regular Stocks", averageMonths: 9 },
-  { id: "donation", label: "Donation", averageMonths: 8 },
-  { id: "mhmap", label: "MHMAP", averageMonths: 8 },
+  { id: "regular", label: "Regular Stocks" },
+  { id: "donation", label: "Donation" },
+  { id: "mhmap", label: "MHMAP" },
 ];
 
 function numericPrice(value) {
@@ -34,7 +34,7 @@ const pesoFormatter = new Intl.NumberFormat("en-PH", {
   maximumFractionDigits: 2,
 });
 
-function MonthlyConsumptionSection({ section, search, year }) {
+function MonthlyConsumptionSection({ section, search, year, monthNumber }) {
   const visibleRows = section.rows.filter((item) =>
     item.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
@@ -89,7 +89,7 @@ function MonthlyConsumptionSection({ section, search, year }) {
                 0,
               );
               const averageConsumption = Math.round(
-                totalConsumption / section.averageMonths,
+                totalConsumption / monthNumber,
               );
               return (
                 <tr key={`${item.itemId ?? item.id ?? item.no}-${item.lotId ?? item.name}`}>
@@ -305,6 +305,7 @@ export default function MonthlyConsumption({
               section={section}
               search={search}
               year={year}
+              monthNumber={monthNumber}
             />
           )) : (
             <p className="monthly-consumption-empty" role="status">

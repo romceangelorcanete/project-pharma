@@ -677,17 +677,18 @@ function stockCellValues(item, rowNumber, daysInMonth = 31) {
   return Object.entries(values).map(([column, value]) => [`${column}${rowNumber}`, value])
 }
 
-function monthlyCellValues(item, rowNumber, stockMonth, averageMonths = 12, consumptionYear = 2026) {
+function monthlyCellValues(item, rowNumber, stockMonth, consumptionYear = 2026) {
   const dpri = Number(String(item.dpri ?? '').replace(/[^\d.-]/g, '')) || 0
   const selectedYear = Number(stockMonth?.split('-')?.[0])
   const hasYearData = selectedYear === consumptionYear
   const consumption = hasYearData ? Number(item.monthly) || 0 : ''
   const values = { A: item.no ?? '', O: dpri || '' }
   const month = Number(stockMonth?.split('-')?.[1])
+  const monthlyByMonth = Array.isArray(item.monthlyByMonth) ? item.monthlyByMonth : null
   for (let monthNumber = 1; monthNumber <= 12; monthNumber += 1) {
     const column = excelColumn(monthNumber + 2)
     if (!hasYearData) values[column] = ''
-    else if (Array.isArray(item.monthlyByMonth)) values[column] = item.monthlyByMonth[monthNumber - 1] || ''
+    else if (monthlyByMonth) values[column] = monthlyByMonth[monthNumber - 1] || ''
     else values[column] = monthNumber === month ? consumption : ''
   }
   return Object.entries(values).map(([column, value]) => [`${column}${rowNumber}`, value])
@@ -832,9 +833,9 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
       file: 'xl/worksheets/sheet4.xml',
       replaceGroupFormulas: true,
       groups: [
-        { rows: monthlyConsumptionRows?.regular || regularRows, startRow: 4, endRow: 1060, averageMonths: 9 },
-        { rows: monthlyConsumptionRows?.donation || donationRows, startRow: 1063, endRow: 2119, averageMonths: 8 },
-        { rows: monthlyConsumptionRows?.mhmap || mhmapRows, startRow: 2122, endRow: 3178, averageMonths: 8 },
+        { rows: monthlyConsumptionRows?.regular || regularRows, startRow: 4, endRow: 1060, monthlyConsumption: true },
+        { rows: monthlyConsumptionRows?.donation || donationRows, startRow: 1063, endRow: 2119, monthlyConsumption: true },
+        { rows: monthlyConsumptionRows?.mhmap || mhmapRows, startRow: 2122, endRow: 3178, monthlyConsumption: true },
       ],
       map: (item, row) => monthlyCellValues(item, row, stockMonth),
     },
@@ -843,6 +844,11 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
     const entry = entries.find((candidate) => candidate.name === sheet.file)
     if (!entry) throw new Error(`Walang worksheet sa template: ${sheet.file}`)
     let xml = await getTemplateText(entry)
+    if (sheet.file === 'xl/worksheets/sheet4.xml') {
+      // Monthly values replace template formulas, so remove the shared groups
+      // first and rebuild the total and average formulas for the exported rows.
+      xml = clearSharedFormulaGroups(xml)
+    }
     if (sheet.dataStartRow) {
       xml = prepareDataRows(xml, sheet.dataStartRow, lastWorksheetRow(xml), sheet.rows.length)
       xml = adjustInventoryReportRowHeights(xml, { rows: sheet.rows, startRow: sheet.dataStartRow })
@@ -924,8 +930,8 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
     const cellUpdates = new Map()
     groups.forEach((group) => {
       group.rows.forEach((item, index) => {
-        const mapRow = group.averageMonths
-          ? (item, rowNumber) => monthlyCellValues(item, rowNumber, stockMonth, group.averageMonths, consumptionYear)
+        const mapRow = group.monthlyConsumption
+          ? (item, rowNumber) => monthlyCellValues(item, rowNumber, stockMonth, consumptionYear)
           : sheet.map
         mapRow(item, index + group.startRow).forEach(([reference, value]) => {
           if (value !== null && value !== undefined) cellUpdates.set(reference, value)
@@ -951,6 +957,35 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
       xml = applyCellUpdates(xml, calculatedReportUpdates)
     } else {
       xml = applyCellUpdates(xml, cellUpdates, Boolean(sheet.replaceGroupFormulas))
+    }
+    if (sheet.file === 'xl/worksheets/sheet4.xml') {
+      const averageFormulaUpdates = new Map()
+      groups.forEach((group) => {
+        if (!group.monthlyConsumption) return
+        group.rows.forEach((item, index) => {
+          const rowNumber = index + group.startRow
+          const monthlyByMonth = Array.isArray(item.monthlyByMonth) ? item.monthlyByMonth : null
+          const total = monthlyByMonth
+            ? monthlyByMonth.reduce((sum, value) => sum + (Number(value) || 0), 0)
+            : Number(item.monthly) || 0
+          const selectedMonth = Number(stockMonth.split('-')[1])
+          const hasYearData = Number(stockMonth.slice(0, 4)) === consumptionYear
+          const yearlyTotal = hasYearData ? total : 0
+          averageFormulaUpdates.set(`P${rowNumber}`, {
+            formula: `O${rowNumber}*Q${rowNumber}`,
+            value: (Number(String(item.dpri ?? '').replace(/[^\d.-]/g, '')) || 0) * yearlyTotal,
+          })
+          averageFormulaUpdates.set(`Q${rowNumber}`, {
+            formula: `SUM(C${rowNumber}:N${rowNumber})`,
+            value: yearlyTotal,
+          })
+          averageFormulaUpdates.set(`R${rowNumber}`, {
+            formula: `Q${rowNumber}/${selectedMonth}`,
+            value: yearlyTotal / selectedMonth,
+          })
+        })
+      })
+      xml = applyFormulaUpdates(xml, averageFormulaUpdates)
     }
     if (sheet.inventoryHelperRows) {
       const helperUpdates = new Map()

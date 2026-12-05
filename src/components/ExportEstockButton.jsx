@@ -24,7 +24,7 @@ async function buildAnnualRows(section, selectedRows, selectedPeriod, year) {
     const period = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
     const monthRows = rowsByMonth[monthIndex];
     for (const item of monthRows) {
-      const id = String(item.no ?? item.id ?? item.name);
+      const id = String(item.lotId ?? item.itemId ?? item.no ?? item.id ?? item.name);
       const current = itemsById.get(id) || {
         ...item,
         monthlyByMonth: Array(12).fill(0),
