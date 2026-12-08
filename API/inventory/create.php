@@ -22,6 +22,7 @@ $otherCategory = trim(is_string($body['otherCategory'] ?? null) ? $body['otherCa
 $month = trim(is_string($body['month'] ?? null) ? $body['month'] : '');
 $unitPrice = $body['unitPrice'] ?? 0;
 $dpriPrice = $body['dpriPrice'] ?? 0;
+$defaultBeginningBalance = $body['beginningBalance'] ?? 0;
 $lots = $body['lots'] ?? [];
 
 if (!isset($sections[$sectionKey])) {
@@ -41,11 +42,14 @@ foreach (['unit price' => $unitPrice, 'DPRI price' => $dpriPrice] as $label => $
         api_json(422, ['error' => ucfirst($label) . ' must be a valid non-negative amount.']);
     }
 }
+if (!is_numeric($defaultBeginningBalance) || !is_finite((float) $defaultBeginningBalance) || (float) $defaultBeginningBalance < 0 || (float) $defaultBeginningBalance > 99999999999.999) {
+    api_json(422, ['error' => 'Beginning balance must be a valid non-negative quantity.']);
+}
 if (!is_array($lots) || count($lots) > 100) {
     api_json(422, ['error' => 'Provide between zero and 100 lot rows.']);
 }
 if ($lots === []) {
-    $lots = [['lotNumber' => '', 'expiryDate' => '', 'beginningBalance' => 0]];
+    $lots = [['lotNumber' => '', 'expiryDate' => '', 'beginningBalance' => $defaultBeginningBalance]];
 }
 
 $normalizedLots = [];
@@ -55,7 +59,7 @@ foreach ($lots as $lot) {
     }
     $lotNumber = trim(is_string($lot['lotNumber'] ?? null) ? $lot['lotNumber'] : '');
     $expiryDate = trim(is_string($lot['expiryDate'] ?? null) ? $lot['expiryDate'] : '');
-    $beginningBalance = $lot['beginningBalance'] ?? 0;
+    $beginningBalance = $lot['beginningBalance'] ?? $defaultBeginningBalance;
     if (mb_strlen($lotNumber) > 100) {
         api_json(422, ['error' => 'Lot number must be 100 characters or fewer.']);
     }

@@ -103,7 +103,9 @@ try {
         'before_data' => json_encode(['movementId' => $movementId, 'type' => $movement['movement_type'], 'quantity' => (float) $movement['quantity']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         'after_data' => json_encode(['voided' => true, 'reason' => $reason], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
     ]);
-    carry_forward_lot_balances($connection, $lotId, $year, $month);
+    $originalDelta = in_array($movement['movement_type'], ['in', 'adjustment_in'], true)
+        ? (float) $movement['quantity'] : -(float) $movement['quantity'];
+    carry_forward_lot_balances($connection, $lotId, $year, $month, -$originalDelta);
     $connection->commit();
 } catch (PDOException $error) {
     if ($connection->inTransaction()) $connection->rollBack();

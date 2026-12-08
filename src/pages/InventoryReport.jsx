@@ -47,8 +47,11 @@ function lines(value) {
     .filter(Boolean);
 }
 
-function deliveryLines(item, field) {
-  return (item.deliveries || [])
+function deliveryLines(item, field, sectionId) {
+  const deliveries = ["regular", "donation", "mhmap"].includes(sectionId)
+    ? item.displayDeliveries || item.deliveries || []
+    : item.deliveries || [];
+  return deliveries
     .map((delivery) =>
       field === "qty"
         ? [delivery.qty, delivery.vendor].filter(Boolean).join(" ")
@@ -126,8 +129,8 @@ function ReportSection({ group, search }) {
             {rows.length ? (
               rows.map((item) => {
                 const status = statusFor(item);
-                const dates = deliveryLines(item, "date");
-                const quantities = deliveryLines(item, "qty");
+                const dates = deliveryLines(item, "date", group.id);
+                const quantities = deliveryLines(item, "qty", group.id);
                 return (
                   <tr key={`${group.id}-${item.no}-${item.name}`}>
                     <td>{item.no}</td>
@@ -172,6 +175,7 @@ export default function InventoryReport({
   onStockMonthChange,
   preparedBy,
   preparedByPosition,
+  csrfToken,
   databaseLoaded = true,
   regularRows: liveRegularRows,
   donationRows: liveDonationRows,
@@ -246,6 +250,8 @@ export default function InventoryReport({
             preparedBy={preparedBy}
             preparedByPosition={preparedByPosition}
             disabled={!databaseLoaded}
+            csrfToken={csrfToken}
+            onStockMonthChange={onStockMonthChange}
           />
         </div>
         <label className="inventory-report-search">

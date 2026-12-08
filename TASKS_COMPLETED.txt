@@ -546,5 +546,12 @@ Inventory report loading and export accuracy - December 3, 2026
 - Fixed expiry-date saves to send the date picker's ISO value (YYYY-MM-DD) to the API, instead of converting it to the display format and triggering a validation error.
 - Matched Regular's expiry-year colors and dashed separators on stacked expiry and lot-number lines in Donation and MHMAP stock cards.
 - Made lot/expiry removal operate as a matched pair in Regular, Donation, and MHMAP and persist removed lots as inactive in MySQL; removal is rejected when a lot still has nonzero saved balance or active movement history.
-- Added a responsive Help Center entry in the sidebar with searchable Tagalog guides for adding and editing inventory, lot/expiry pairs, stock movements, daily consumption, monthly balances, Stock Cards, reports, and Excel export.
+- Added a responsive Help Center entry in the sidebar with searchable English guides for adding and editing inventory, lot/expiry pairs, stock movements, daily consumption, monthly balances, Stock Cards, reports, and Excel export.
 - Refined the Help Center with category filters, quick links, and an accessible single-open accordion with responsive step layouts.
+- Expanded every English Help Center guide into specific numbered actions, including field-by-field Add Item instructions for Regular, Donation, and MHMAP.
+
+Stock Card return identity fix - December 6, 2026
+- Preserved the existing database item ID, lot ID, and updated nested lot records, including Stock Card entries, when returning Stock Card edits to the Regular, Donation, or MHMAP inventory form. This prevents the next Save changes from treating the database-backed item as missing its item/lot reference and keeps the updated movement IDs available to later edits.
+- Made inventory form reconciliation compare daily consumption and delivery fields with that lot's saved values. Unchanged fields retain their Stock Card movements/receipts even if another tab has stale data; only fields the user edits are reconciled, preventing stale forms from voiding newer Stock Out or Stock In rows.
+- Displayed Stock Out references in the Stock Card Reference column and cleared the deleted transaction's metadata when its saved receipt/issuance quantity is erased, preventing reference text from suddenly appearing on an empty row.
+- Changed Back to inventory to save pending Stock Card edits automatically without a discard confirmation. If the save fails, the Stock Card stays open and displays the error so edits are not silently lost.

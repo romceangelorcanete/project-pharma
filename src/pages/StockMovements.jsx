@@ -6,7 +6,8 @@ import { calculateInventoryTotals } from "../utils/inventoryCalculations.js";
 import { reconcileStockCardEntries } from "../utils/stockCardEntries.js";
 import formatDateMDY from "../utils/formatDateMDY.js";
 import { requestJson } from "../services/api.js";
-import { mapRegularDatabaseRows } from "./RegularInventory.jsx";
+import mapRegularDatabaseRows from "../utils/mapRegularDatabaseRows.js";
+import { announceInventoryDataChanged, subscribeInventoryDataChanged } from "../utils/inventorySync.js";
 import "./StockMovements.css";
 
 const weeks = ["1-7", "8-14", "15-21", "22-28", "29-31"];
@@ -141,12 +142,18 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
   }));
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loadedRequestKey, setLoadedRequestKey] = useState(null);
   const [databaseLoaded, setDatabaseLoaded] = useState(false);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const requestKey = `${stockMonth}:${refreshToken}`;
+  const loading = loadedRequestKey !== requestKey;
   const activeInventory = inventories[form.section];
   const selectedItem =
     activeInventory.rows.find((item) => idFor(item) === form.item) ||
     activeInventory.rows[0];
+  const movementDate = form.date.startsWith(`${stockMonth}-`)
+    ? form.date
+    : dateForMonth(stockMonth);
   const monthlyMovements = useMemo(
     () =>
       movements
@@ -165,17 +172,7 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
   );
 
   useEffect(() => {
-    if (selectedItem && form.item !== idFor(selectedItem))
-      setForm((current) => ({ ...current, item: idFor(selectedItem) }));
-  }, [selectedItem, form.item]);
-  useEffect(
-    () =>
-      setForm((current) => ({ ...current, date: dateForMonth(stockMonth) })),
-    [stockMonth],
-  );
-  useEffect(() => {
     let active = true;
-    setLoading(true);
     Promise.all([
       ...sections.map((section) => requestJson(
         `/api/inventory/index.php?section=${section.id}&month=${encodeURIComponent(stockMonth)}`,
@@ -187,9 +184,10 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
       .then((results) => {
         if (!active) return;
         const inventoryResults = results.slice(0, sections.length);
+        const setRowsBySection = { regular: setRegular, donation: setDonation, mhmap: setMhmap };
         sections.forEach((section, index) => {
           const databaseRows = mapRegularDatabaseRows(inventoryResults[index].rows, stockMonth);
-          inventories[section.id].setRows(databaseRows);
+          setRowsBySection[section.id](databaseRows);
         });
         setMovements(results.slice(sections.length).flatMap((result) => result.rows));
         setDatabaseLoaded(true);
@@ -202,10 +200,11 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setLoadedRequestKey(requestKey);
       });
     return () => { active = false; };
-  }, [stockMonth, setRegular, setDonation, setMhmap]);
+  }, [stockMonth, setRegular, setDonation, setMhmap, refreshToken, requestKey]);
+  useEffect(() => subscribeInventoryDataChanged(() => setRefreshToken((value) => value + 1)), []);
   function changeField(field, value) {
     setError("");
     setForm((current) => ({
@@ -223,7 +222,7 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
       !selectedItem ||
       !Number.isInteger(quantity) ||
       quantity <= 0 ||
-      !form.date.startsWith(`${stockMonth}-`)
+      !movementDate.startsWith(`${stockMonth}-`)
     ) {
       setError(
         "Select an item, a date in the selected month, and a quantity greater than zero.",
@@ -244,7 +243,7 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
       type: form.type,
       itemNo: selectedItem.no,
       itemName: selectedItem.name,
-      date: form.date,
+      date: movementDate,
       quantity,
       party: form.party.trim(),
       reference: form.reference.trim(),
@@ -252,9 +251,8 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
       createdAt: currentTimestamp(),
     };
 
-    let updatedItem;
     try {
-      updatedItem = updateItemWithMovement(
+      updateItemWithMovement(
         selectedItem,
         stockMonth,
         transaction,
@@ -278,7 +276,7 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
           section: form.section,
           lotId: selectedItem.lotId,
           type: form.type,
-          date: form.date,
+          date: movementDate,
           quantity,
           party: form.party.trim(),
           reference: form.reference.trim(),
@@ -294,7 +292,7 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
         ...current.filter((movement) => movement.section !== form.section),
         ...movementResult.rows,
       ]);
-      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
+      announceInventoryDataChanged();
     } catch (cause) {
       setError(cause.message);
       return;
@@ -334,7 +332,7 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
       ]);
       inventories[movement.section].setRows(mapRegularDatabaseRows(inventoryResult.rows, stockMonth));
       setMovements(movementResults.flatMap((result) => result.rows));
-      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
+      announceInventoryDataChanged();
     } catch (cause) {
       setError(cause.message);
     }
@@ -402,7 +400,7 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
           <label>
             Date
             <MDYDateInput
-              value={form.date}
+              value={movementDate}
               onChange={(value) => changeField("date", value)}
             />
           </label>

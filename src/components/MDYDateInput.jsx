@@ -26,7 +26,7 @@ function toISODate(value = "") {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-export default function MDYDateInput({ value = "", onChange, ...props }) {
+export default function MDYDateInput({ value = "", onChange, disabled = false, ...props }) {
   const [draft, setDraft] = useState(() => ({ sourceValue: value, text: toDisplayDate(value) }));
   const pickerRef = useRef(null);
   const text = draft.sourceValue === value ? draft.text : toDisplayDate(value);
@@ -42,6 +42,7 @@ export default function MDYDateInput({ value = "", onChange, ...props }) {
     <span className="mdy-date-control">
       <input
         {...props}
+        disabled={disabled}
         type="text"
         inputMode="numeric"
         placeholder="MM/DD/YYYY"
@@ -56,6 +57,7 @@ export default function MDYDateInput({ value = "", onChange, ...props }) {
         type="button"
         className="mdy-date-picker-button"
         aria-label="Choose date"
+        disabled={disabled}
         onClick={() => {
           const picker = pickerRef.current;
           if (picker?.showPicker) picker.showPicker();
@@ -73,6 +75,7 @@ export default function MDYDateInput({ value = "", onChange, ...props }) {
         type="date"
         lang="en-US"
         value={value}
+        disabled={disabled}
         aria-hidden="true"
         tabIndex={-1}
         onChange={(event) => onChange(event.target.value)}

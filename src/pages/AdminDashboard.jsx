@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import UserManagement from "./UserManagement.jsx";
 import AccountSettings from "./AccountSettings.jsx";
-import RegularInventory, { mapRegularDatabaseRows } from "./RegularInventory.jsx";
+import RegularInventory from "./RegularInventory.jsx";
+import mapRegularDatabaseRows from "../utils/mapRegularDatabaseRows.js";
 import RegularDropdownOptions from "./RegularDropdownOptions.jsx";
 import StockCardView from "./StockCardView.jsx";
 import DonationInventory from "./DonationInventory.jsx";
-import MhmapInventory from "./MhmapInventory.jsx";
 import MonthlyConsumption from "./MonthlyConsumption.jsx";
 import InventoryReport from "./InventoryReport.jsx";
 import RPCIReport from "./RPCIReport.jsx";
@@ -459,16 +459,31 @@ export default function AdminDashboard({
   }, [activeSection, stockMonth, setOverviewRegularRows, setOverviewDonationRows, setOverviewMhmapRows]);
   useEffect(() => {
     let active = true;
-    const checkDatabase = () => {
+    const checkDatabase = (announceCheck = false) => {
+      if (!navigator.onLine) {
+        if (active) setDatabaseStatus("reconnecting");
+        return;
+      }
+      if (announceCheck && active) setDatabaseStatus("checking");
       requestJson("/api/inventory/status.php")
         .then(() => { if (active) setDatabaseStatus("connected"); })
-        .catch(() => { if (active) setDatabaseStatus("disconnected"); });
+        .catch(() => {
+          if (active) setDatabaseStatus(navigator.onLine ? "disconnected" : "reconnecting");
+        });
     };
     checkDatabase();
-    const timer = window.setInterval(checkDatabase, 30000);
+    const handleOffline = () => {
+      if (active) setDatabaseStatus("reconnecting");
+    };
+    const handleOnline = () => checkDatabase(true);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    const timer = window.setInterval(() => checkDatabase(), 30000);
     return () => {
       active = false;
       window.clearInterval(timer);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
     };
   }, []);
   useEffect(() => {
@@ -950,7 +965,9 @@ export default function AdminDashboard({
             <time className="dashboard-live-clock">{liveClockLabel}</time>
             <span className={`sample-indicator database-status-${databaseStatus}`} role="status">
               <i /> {databaseStatus === "connected"
-                ? "Live database connected"
+                ? "Connected to live database"
+                : databaseStatus === "reconnecting"
+                  ? "Reconnecting"
                 : databaseStatus === "checking"
                   ? "Checking database"
                   : "Database unavailable"}
@@ -1399,8 +1416,9 @@ export default function AdminDashboard({
               activeSection === "stock-cards" ? { display: "none" } : undefined
             }
           >
-            <MhmapInventory
+            <DonationInventory
               key={`${stockMonth}-mhmap`}
+              inventoryType="mhmap"
               csrfToken={csrfToken}
               preparedBy={preparedByName}
               preparedByPosition={preparedByPosition}
@@ -1441,6 +1459,7 @@ export default function AdminDashboard({
         {activeSection === "monthly-consumption" && (
           <MonthlyConsumption
             key={stockMonth}
+            csrfToken={csrfToken}
             preparedBy={preparedByName}
             preparedByPosition={preparedByPosition}
             stockMonth={stockMonth}
@@ -1451,6 +1470,7 @@ export default function AdminDashboard({
         {activeSection === "inventory" && (
           <InventoryReport
             key={stockMonth}
+            csrfToken={csrfToken}
             preparedBy={preparedByName}
             preparedByPosition={preparedByPosition}
             stockMonth={stockMonth}
@@ -1465,6 +1485,7 @@ export default function AdminDashboard({
         {activeSection === "rpci-regular" && (
           <RPCIReport
             key={`regular-${stockMonth}`}
+            csrfToken={csrfToken}
             preparedBy={preparedByName}
             preparedByPosition={preparedByPosition}
             reportType="regular"
@@ -1479,6 +1500,7 @@ export default function AdminDashboard({
         {activeSection === "rpci-donation" && (
           <RPCIReport
             key={`donation-${stockMonth}`}
+            csrfToken={csrfToken}
             preparedBy={preparedByName}
             preparedByPosition={preparedByPosition}
             reportType="donation"

@@ -536,49 +536,6 @@ function widenRpciUnitValueColumn(xml) {
   })
 }
 
-function adjustRpciColumnWidths(xml, rows) {
-  const minimumWidths = { C: 32, D: 12, E: 11, F: 15, G: 11, H: 11, I: 10, J: 10, K: 14, L: 16 }
-  const maximumWidths = { C: 60, D: 24, E: 18, F: 22, G: 16, H: 16, I: 14, J: 14, K: 18, L: 32 }
-  const maxLineLength = (value) => String(value ?? '')
-    .split(/\r?\n/)
-    .reduce((longest, line) => Math.max(longest, line.length), 0)
-  const contentWidths = { ...minimumWidths }
-  rows.forEach((item) => {
-    const price = Number(String(item?.price ?? '').replace(/[^\d.-]/g, ''))
-    const formattedPrice = Number.isFinite(price)
-      ? `₱${price.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-      : ''
-    const values = {
-      C: item?.name,
-      D: item?.stockNumber,
-      E: item?.unit,
-      F: formattedPrice,
-      G: item?.monthly,
-      H: item?.monthly,
-      K: deliveryDates(item?.deliveries),
-      L: deliveryQuantities(item?.deliveries),
-    }
-    Object.entries(values).forEach(([column, value]) => {
-      contentWidths[column] = Math.min(
-        maximumWidths[column],
-        Math.max(contentWidths[column], maxLineLength(value) + 2),
-      )
-    })
-  })
-
-  return xml.replace(/<col\b[^>]*\/>/g, (columnXml) => {
-    const min = Number(columnXml.match(/\bmin="(\d+)"/)?.[1])
-    const max = Number(columnXml.match(/\bmax="(\d+)"/)?.[1])
-    if (!Number.isFinite(min) || min !== max) return columnXml
-    const letter = excelColumn(min)
-    const desiredWidth = contentWidths[letter]
-    if (!desiredWidth) return columnXml
-    const currentWidth = Number(columnXml.match(/\bwidth="([\d.]+)"/)?.[1]) || 0
-    if (currentWidth >= desiredWidth) return columnXml
-    return columnXml.replace(/\bwidth="[\d.]+"/, `width="${desiredWidth}"`)
-  })
-}
-
 function rpciCellValues(item) {
   const deliveries = item?.deliveries || []
   const price = Number(String(item?.price ?? '').replace(/[^\d.-]/g, '')) || ''
@@ -678,7 +635,7 @@ function stockCellValues(item, rowNumber, daysInMonth = 31) {
 }
 
 function monthlyCellValues(item, rowNumber, stockMonth, consumptionYear = 2026) {
-  const dpri = Number(String(item.dpri ?? '').replace(/[^\d.-]/g, '')) || 0
+  const dpri = Number(String(item.annualDpri ?? item.dpri ?? '').replace(/[^\d.-]/g, '')) || 0
   const selectedYear = Number(stockMonth?.split('-')?.[0])
   const hasYearData = selectedYear === consumptionYear
   const consumption = hasYearData ? Number(item.monthly) || 0 : ''
@@ -973,7 +930,7 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
           const yearlyTotal = hasYearData ? total : 0
           averageFormulaUpdates.set(`P${rowNumber}`, {
             formula: `O${rowNumber}*Q${rowNumber}`,
-            value: (Number(String(item.dpri ?? '').replace(/[^\d.-]/g, '')) || 0) * yearlyTotal,
+            value: (Number(String(item.annualDpri ?? item.dpri ?? '').replace(/[^\d.-]/g, '')) || 0) * yearlyTotal,
           })
           averageFormulaUpdates.set(`Q${rowNumber}`, {
             formula: `SUM(C${rowNumber}:N${rowNumber})`,

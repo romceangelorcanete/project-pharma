@@ -481,6 +481,8 @@
 .database-status-disconnected { color: #b42318; }
 .database-status-disconnected i { background: #d92d20; }
 .database-status-checking i { background: #d59a25; }
+.database-status-reconnecting { color: #9a6700; }
+.database-status-reconnecting i { background: #e5a900; box-shadow: 0 0 0 3px rgba(229, 169, 0, .14); }
 .dashboard-welcome { display: flex; align-items: end; justify-content: space-between; padding: 27px 0 21px; }
 .dashboard-welcome h2 { margin: 0; color: #253a30; font-size: 21px; letter-spacing: -.035em; }
 .dashboard-welcome p { margin: 6px 0 0; color: #7c8981; font-size: 12px; }
@@ -585,6 +587,10 @@
 .ledger-table .ledger-delivery { width: 125px; min-width: 125px; white-space: pre-line; }
 .ledger-table .ledger-qty { width: 120px; min-width: 120px; }
 .ledger-table .ledger-day { width: 42px; min-width: 42px; padding: 5px 3px; }
+.ledger-day-input { box-sizing: border-box; width: 100%; min-width: 34px; height: 28px; padding: 2px 1px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #173d2b; font: inherit; font-variant-numeric: tabular-nums; text-align: center; }
+.ledger-day-input:hover { border-color: #d4e3d8; background: #f8fcf9; }
+.ledger-day-input:focus { border-color: #34825b; outline: 2px solid rgb(52 130 91 / 12%); background: #fff; }
+.ledger-day-input:disabled { opacity: .65; }
 .ledger-table .ledger-return { width: 56px; min-width: 56px; background-color: #fff4a8; color: #655b16; }
 .ledger-table .ledger-ending { width: 115px; min-width: 115px; font-weight: 700; }
 .ledger-table .ledger-month-total { width: 132px; min-width: 132px; background-color: #eaf2f8; font-weight: 700; }
@@ -655,23 +661,26 @@
 .overview-chart-print:hover { background: #f2f8f4; }
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
-  html, body, #root { width: 100% !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; overflow: visible !important; }
-  body * { visibility: hidden !important; }
-  .movement-card, .movement-card * { visibility: visible !important; }
-  .dashboard-shell { display: block !important; width: 100% !important; min-height: 0 !important; height: 0 !important; background: #fff !important; }
-  .dashboard-sidebar { display: none !important; }
-  .dashboard-main { display: block !important; position: static !important; width: 100% !important; max-width: none !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
-  .dashboard-main > :not(.dashboard-content-grid) { display: none !important; }
-  .dashboard-content-grid { display: block !important; position: static !important; width: 100% !important; height: 0 !important; margin: 0 !important; }
-  .dashboard-content-grid > :not(.movement-card) { display: none !important; }
-  .movement-card { position: absolute !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 180mm !important; box-sizing: border-box !important; padding: 3mm !important; overflow: hidden !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; background: #fff !important; }
-  .movement-card .overview-chart-print { display: none !important; }
-  .movement-card .movement-chart { width: 100% !important; height: 130mm !important; max-height: 130mm !important; margin-top: 7mm !important; }
-  .movement-card .chart-legend { justify-content: center !important; margin-top: 2mm !important; }
-  .movement-card .chart-movement-totals { justify-content: center !important; }
-  .movement-card .chart-legend i, .movement-card .chart-movement-totals i { width: 9px !important; height: 9px !important; print-color-adjust: exact !important; -webkit-print-color-adjust: exact !important; }
-  .movement-card .chart-legend .legend-in, .movement-card .chart-movement-totals .legend-in { background: #4298ae !important; border: 1px solid #2f7788 !important; }
-  .movement-card .chart-legend .legend-out, .movement-card .chart-movement-totals .legend-out { background: #8fc5a0 !important; border: 1px solid #5c9c70 !important; }
+  html:has(.dashboard-main-overview),
+  body:has(.dashboard-main-overview),
+  body:has(.dashboard-main-overview) #root { width: 100% !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; overflow: visible !important; }
+  body:has(.dashboard-main-overview) * { visibility: hidden !important; }
+  body:has(.dashboard-main-overview) .movement-card,
+  body:has(.dashboard-main-overview) .movement-card * { visibility: visible !important; }
+  .dashboard-shell:has(.dashboard-main-overview) { display: block !important; width: 100% !important; min-height: 0 !important; height: 0 !important; background: #fff !important; }
+  .dashboard-main-overview .dashboard-sidebar { display: none !important; }
+  .dashboard-main-overview { display: block !important; position: static !important; width: 100% !important; max-width: none !important; height: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
+  .dashboard-main-overview > :not(.dashboard-content-grid) { display: none !important; }
+  .dashboard-main-overview .dashboard-content-grid { display: block !important; position: static !important; width: 100% !important; height: 0 !important; margin: 0 !important; }
+  .dashboard-main-overview .dashboard-content-grid > :not(.movement-card) { display: none !important; }
+  .dashboard-main-overview .movement-card { position: absolute !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 180mm !important; box-sizing: border-box !important; padding: 3mm !important; overflow: hidden !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; background: #fff !important; }
+  .dashboard-main-overview .movement-card .overview-chart-print { display: none !important; }
+  .dashboard-main-overview .movement-card .movement-chart { width: 100% !important; height: 130mm !important; max-height: 130mm !important; margin-top: 7mm !important; }
+  .dashboard-main-overview .movement-card .chart-legend { justify-content: center !important; margin-top: 2mm !important; }
+  .dashboard-main-overview .movement-card .chart-movement-totals { justify-content: center !important; }
+  .dashboard-main-overview .movement-card .chart-legend i, .dashboard-main-overview .movement-card .chart-movement-totals i { width: 9px !important; height: 9px !important; print-color-adjust: exact !important; -webkit-print-color-adjust: exact !important; }
+  .dashboard-main-overview .movement-card .chart-legend .legend-in, .dashboard-main-overview .movement-card .chart-movement-totals .legend-in { background: #4298ae !important; border: 1px solid #2f7788 !important; }
+  .dashboard-main-overview .movement-card .chart-legend .legend-out, .dashboard-main-overview .movement-card .chart-movement-totals .legend-out { background: #8fc5a0 !important; border: 1px solid #5c9c70 !important; }
 }
 @media (max-width: 760px) {
   .dashboard-main-overview { padding-inline: 16px; }

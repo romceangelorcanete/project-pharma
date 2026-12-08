@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { isCarryForwardPeriod } from "../hooks/useInventoryRows.js";
 import { requestJson } from "../services/api.js";
-import { mapRegularDatabaseRows } from "./RegularInventory.jsx";
+import mapRegularDatabaseRows from "../utils/mapRegularDatabaseRows.js";
+import { announceInventoryDataChanged } from "../utils/inventorySync.js";
 import "./StockCardView.css";
 
 function toISODate(value = "") {
@@ -34,6 +35,19 @@ function openingDateForPeriod(period) {
   return `${period}-01`;
 }
 
+function openingDateForItem(period, item) {
+  const createdDate = String(item.createdAt || "").slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(createdDate) && createdDate.startsWith(`${period}-`)) {
+    return createdDate;
+  }
+  const now = new Date();
+  const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  // The Stock Card can be opened from an unsaved Add Item form. In that case
+  // there is no database createdAt yet, so use today's date for this month's
+  // opening balance row.
+  return period === currentPeriod ? todayISO(period, true) : openingDateForPeriod(period);
+}
+
 function todayISO(stockMonth, useSelectedMonth = false) {
   const today = new Date();
   const [selectedYear, selectedMonth] = stockMonth.split("-").map(Number);
@@ -46,14 +60,8 @@ function todayISO(stockMonth, useSelectedMonth = false) {
 function defaultEntryDate(stockMonth, useSelectedMonth = false) {
   if (!useSelectedMonth) return todayISO(stockMonth);
   const [year, month] = stockMonth.split("-").map(Number);
-  const now = new Date();
-  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  if (stockMonth === currentMonth) return todayISO(stockMonth, true);
-  if (stockMonth < currentMonth) {
-    const lastDay = new Date(year, month, 0).getDate();
-    return `${stockMonth}-${String(lastDay).padStart(2, "0")}`;
-  }
-  return `${stockMonth}-01`;
+  const day = Math.min(new Date().getDate(), new Date(year, month, 0).getDate());
+  return `${stockMonth}-${String(day).padStart(2, "0")}`;
 }
 
 function getInitialRows(item, stockMonth) {
@@ -125,7 +133,9 @@ export default function StockCardView({
   const useSelectedMonth = ["regular", "donation", "mhmap"].includes(
     returnSection,
   );
-  const draftStorageKey = `pharma-stock-card-draft:${returnSection}:${item.no}:${stockMonth}`;
+  // Ignore pre-aggregation drafts: they contain only one lot's movements and
+  // can display an opening balance that disagrees with the item total.
+  const draftStorageKey = `pharma-stock-card-draft:v2:${returnSection}:${item.no}:${stockMonth}`;
   const [savedCardDraft] = useState(() => {
     try {
       const draft = JSON.parse(
@@ -137,9 +147,17 @@ export default function StockCardView({
     }
   });
   const [rows, setRows] = useState(
-    () => savedCardDraft?.rows?.map(normalizeReceiptRow) || getInitialRows(item, stockMonth),
+    () => (savedCardDraft?.rows || getInitialRows(item, stockMonth)).map((row) => {
+      const date = toISODate(row.date);
+      const hasQuantity = Number(row.receipt) > 0 || Number(row.issue) > 0;
+      return normalizeReceiptRow({
+        ...row,
+        date: hasQuantity && (!date || date.slice(0, 7) !== stockMonth)
+          ? defaultEntryDate(stockMonth, useSelectedMonth)
+          : date,
+      });
+    }),
   );
-  const [savedItem, setSavedItem] = useState(item);
   const [beginningBalance, setBeginningBalance] = useState(
     () => Number(savedCardDraft?.beginningBalance ?? item.beginning) || 0,
   );
@@ -256,12 +274,14 @@ export default function StockCardView({
           itemId: item.itemId,
           lotId: item.lotId,
           month: stockMonth,
+          beginningBalanceScope: "item",
           beginningBalance,
           knownMovementIds: rows
             .map((row) => Number(row.movementId))
             .filter((id) => Number.isInteger(id) && id > 0),
           entries: updatedItem.stockCardEntries.map((row) => ({
             movementId: row.movementId || null,
+            lotId: Number(row.lotId) || Number(item.lotId),
             date: toISODate(row.date),
             receipt: Number(row.receipt) || 0,
             issue: Number(row.issue) || 0,
@@ -279,18 +299,17 @@ export default function StockCardView({
           `/api/inventory/index.php?section=${returnSection}&month=${encodeURIComponent(stockMonth)}`,
         );
         freshItem = mapRegularDatabaseRows(refreshed.rows, stockMonth).find(
-          (row) => Number(row.lotId) === Number(item.lotId),
+          (row) => Number(row.itemId) === Number(item.itemId),
         ) || updatedItem;
       } catch {
         setSaveMessage("Stock Card saved, but the refreshed inventory could not be loaded yet.");
       }
       setRows(getInitialRows(freshItem, stockMonth));
-      setSavedItem(freshItem);
       setBeginningBalance(Number(freshItem.beginning) || 0);
       setIsDirty(false);
       clearDraft();
       setSaveMessage("Stock Card saved to MySQL.");
-      window.dispatchEvent(new CustomEvent("inventory:data-changed"));
+      announceInventoryDataChanged();
       return freshItem;
     } finally {
       setIsSaving(false);
@@ -317,6 +336,12 @@ export default function StockCardView({
                   : "",
               createdAt: new Date().toISOString(),
               [key]: value,
+              ...(key === "issue" && Number(row.issue) > 0 && (value === "" || Number(value) === 0)
+                ? { reference: "", office: "", party: "", remarks: "", days: "" }
+                : {}),
+              ...(key === "receipt" && Number(row.receipt) > 0 && (value === "" || Number(value) === 0)
+                ? { reference: "", party: "", office: "", remarks: "", days: "" }
+                : {}),
             }
           : row,
       );
@@ -335,15 +360,21 @@ export default function StockCardView({
 
   async function returnToInventory() {
     try {
-      const updatedItem = isDirty ? await saveChanges() : savedItem;
+      // Persist edits for saved items before returning so the inventory form
+      // and Stock Card both reopen from the same database balances. Unsaved
+      // items still return their draft to the item form, where they can be
+      // created together with the item.
+      const canSaveToDatabase = Boolean(item.itemId && item.lotId);
+      const updatedItem = isDirty
+        ? canSaveToDatabase
+          ? await saveChanges()
+          : getUpdatedItem()
+        : null;
+      if (isDirty && !canSaveToDatabase) clearDraft();
       onBack(updatedItem);
     } catch (cause) {
       const message = cause.message || "Could not save this Stock Card.";
       setSaveMessage(message);
-      if (isDirty && window.confirm(`${message}\n\nGo back without saving these edits?`)) {
-        clearDraft();
-        onBack(savedItem);
-      }
     }
   }
 
@@ -357,20 +388,6 @@ export default function StockCardView({
           disabled={isSaving}
         >
           ← {backLabel}
-        </button>
-        <button
-          className="stock-card-save-button"
-          type="button"
-          onClick={async () => {
-            try {
-              await saveChanges();
-            } catch (cause) {
-              setSaveMessage(cause.message || "Could not save this Stock Card.");
-            }
-          }}
-          disabled={!isDirty || isSaving}
-        >
-          {isSaving ? "Saving…" : "Save changes"}
         </button>
         <button
           className="stock-card-print-button"
@@ -461,9 +478,11 @@ export default function StockCardView({
                         >
                           <td>{displayDate(entry.date)}</td>
                           <td>
-                            {Number(entry.receipt) > 0
-                              ? entry.party || entry.reference || ""
-                              : ""}
+                            {Number(entry.issue) > 0
+                              ? entry.reference || ""
+                              : Number(entry.receipt) > 0
+                                ? entry.party || entry.reference || ""
+                                : entry.reference || ""}
                           </td>
                           <td>{receipt || ""}</td>
                           <td>{issue || ""}</td>
@@ -483,7 +502,7 @@ export default function StockCardView({
               <tr className="stock-card-opening-row">
                 <td>
                   {beginningBalance > 0
-                    ? displayDate(openingDateForPeriod(stockMonth))
+                    ? displayDate(openingDateForItem(stockMonth, item))
                     : ""}
                 </td>
                 <td>Beginning balance</td>
@@ -515,7 +534,7 @@ export default function StockCardView({
                   <td>
                     <input
                       aria-label={`Row ${index + 1} ${Number(row.receipt) > 0 ? "supplier" : "reference"}`}
-                      value={Number(row.receipt) > 0 ? row.party || row.reference || "" : Number(row.issue) > 0 ? "" : row.reference ?? ""}
+                      value={Number(row.receipt) > 0 ? row.party || row.reference || "" : row.reference ?? ""}
                       onChange={(event) =>
                         updateCell(
                           index,

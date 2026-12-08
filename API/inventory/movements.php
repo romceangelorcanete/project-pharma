@@ -229,7 +229,8 @@ try {
             'party' => $party,
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
     ]);
-    carry_forward_lot_balances($connection, $lotId, $year, $month);
+    $balanceDelta = $type === 'in' ? (float) $quantity : -(float) $quantity;
+    carry_forward_lot_balances($connection, $lotId, $year, $month, $balanceDelta);
     $connection->commit();
 } catch (PDOException $error) {
     if ($connection->inTransaction()) {

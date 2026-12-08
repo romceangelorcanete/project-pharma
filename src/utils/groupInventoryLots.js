@@ -17,15 +17,21 @@ export default function groupInventoryLots(rows = []) {
     current.lots.push({
       itemId: row.itemId,
       lotId: row.lotId,
+      startPeriod: row.lotStartPeriod || "",
       lot: row.lot ?? "",
       expiry: row.expiry ?? "",
       beginning: Number(row.beginning) || 0,
+      hasPriorBalanceSnapshot: Boolean(row.hasPriorBalanceSnapshot),
+      priorEndingBalance: Number(row.priorEndingBalance) || 0,
       ending: Number(row.ending ?? row.beginning) || 0,
       monthly: Number(row.monthly) || 0,
       weekly: row.weekly || Array(5).fill(0),
       daily: row.daily || {},
       deliveries: row.deliveries || [],
-      stockCardEntries: row.stockCardEntries || [],
+      stockCardEntries: (row.stockCardEntries || []).map((entry) => ({
+        ...entry,
+        lotId: entry.lotId ?? row.lotId,
+      })),
       stockCardHistory: row.stockCardHistory || [],
     });
     current.beginning += Number(row.beginning) || 0;
@@ -56,7 +62,12 @@ export default function groupInventoryLots(rows = []) {
         };
         return timestamp(a.date) - timestamp(b.date);
       }),
-      stockCardEntries: lots[0]?.stockCardEntries || [],
+      // The item Stock Card is item-wide: the inventory row and history are
+      // item-wide too, so include current movements from every visible lot.
+      stockCardEntries: lots.flatMap((lot) => lot.stockCardEntries || []).sort((left, right) =>
+        String(left.date || "").localeCompare(String(right.date || "")) ||
+        (Number(left.movementId) || 0) - (Number(right.movementId) || 0),
+      ),
       stockCardHistory: lots[0]?.stockCardHistory || [],
     };
   });

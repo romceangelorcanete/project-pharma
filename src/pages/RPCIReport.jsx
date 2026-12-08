@@ -1,5 +1,6 @@
 import { useState } from "react";
 import MonthYearPicker from "../components/MonthYearPicker.jsx";
+import ImportEstockButton from "../components/ImportEstockButton.jsx";
 import formatDateMDY from "../utils/formatDateMDY.js";
 import groupInventoryLots from "../utils/groupInventoryLots.js";
 import "./RPCIReport.css";
@@ -12,14 +13,14 @@ function amount(value) {
 }
 
 function deliveryDates(item) {
-  return (item.deliveries || [])
+  return (item.displayDeliveries || item.deliveries || [])
     .map((delivery) => formatDateMDY(delivery.date))
     .filter(Boolean)
     .join("\n");
 }
 
 function deliveryQuantities(item) {
-  return (item.deliveries || [])
+  return (item.displayDeliveries || item.deliveries || [])
     .map((delivery) =>
       [delivery.qty, delivery.vendor].filter(Boolean).join(" "),
     )
@@ -98,7 +99,7 @@ function RpciTable({ rows }) {
       </thead>
       <tbody>
         {rows.map((item, index) => {
-          const balance = Number(item.monthly) || 0;
+          const balance = Number(item.ending ?? item.beginning) || 0;
           return (
             <tr key={`${item.no}-${item.name}`}>
               <td>{index + 1}</td>
@@ -124,6 +125,7 @@ export default function RPCIReport({
   reportType,
   stockMonth,
   onStockMonthChange,
+  csrfToken,
   preparedBy: accountName = "",
   preparedByPosition: accountPosition = "",
   databaseLoaded = true,
@@ -178,6 +180,11 @@ export default function RPCIReport({
                 onChange={onStockMonthChange}
               />
             </label>
+          <ImportEstockButton
+            csrfToken={csrfToken}
+            disabled={!databaseLoaded}
+            onStockMonthChange={onStockMonthChange}
+          />
             <button
               className="rpci-print-button"
               type="button"

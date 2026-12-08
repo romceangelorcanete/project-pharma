@@ -144,6 +144,17 @@ CREATE TABLE IF NOT EXISTS monthly_balances (
     REFERENCES users (user_id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+-- Preserve when a lot was retired so earlier monthly stock cards remain visible.
+CREATE TABLE IF NOT EXISTS item_lot_retirements (
+  lot_id INT UNSIGNED NOT NULL,
+  retired_year SMALLINT UNSIGNED NOT NULL,
+  retired_month TINYINT UNSIGNED NOT NULL,
+  retired_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (lot_id),
+  CONSTRAINT fk_lot_retirement_lot FOREIGN KEY (lot_id)
+    REFERENCES item_lots (lot_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- This is the source of truth for stock in/out, stock cards, consumption, and activity.
 CREATE TABLE IF NOT EXISTS stock_movements (
   movement_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -174,6 +185,43 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   CONSTRAINT fk_movements_reverses FOREIGN KEY (reverses_movement_id)
     REFERENCES stock_movements (movement_id) ON DELETE RESTRICT,
   CONSTRAINT fk_movements_voided_by FOREIGN KEY (voided_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Annual monthly-consumption values imported from the E-STOCK summary sheet.
+-- Kept separate from movements so historical summary imports do not alter stock balances.
+CREATE TABLE IF NOT EXISTS monthly_consumption_snapshots (
+  item_id INT UNSIGNED NOT NULL,
+  year SMALLINT UNSIGNED NOT NULL,
+  month TINYINT UNSIGNED NOT NULL,
+  quantity DECIMAL(14,3) NOT NULL DEFAULT 0,
+  dpri_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  source_name VARCHAR(255) NOT NULL,
+  updated_by INT UNSIGNED NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (item_id, year, month),
+  CONSTRAINT fk_monthly_consumption_item FOREIGN KEY (item_id)
+    REFERENCES items (item_id) ON DELETE CASCADE,
+  CONSTRAINT fk_monthly_consumption_user FOREIGN KEY (updated_by)
+    REFERENCES users (user_id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Preserve every row in an imported annual summary, including report-only rows
+-- that do not have a matching live inventory item. These rows never create
+-- stock movements or inventory items.
+CREATE TABLE IF NOT EXISTS monthly_consumption_import_rows (
+  section_name VARCHAR(20) NOT NULL,
+  year SMALLINT UNSIGNED NOT NULL,
+  month TINYINT UNSIGNED NOT NULL,
+  stock_no VARCHAR(50) NOT NULL DEFAULT '',
+  item_name VARCHAR(255) NOT NULL,
+  quantity DECIMAL(14,3) NOT NULL DEFAULT 0,
+  dpri_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  source_name VARCHAR(255) NOT NULL,
+  updated_by INT UNSIGNED NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (section_name, year, month, stock_no, item_name),
+  CONSTRAINT fk_consumption_import_user FOREIGN KEY (updated_by)
     REFERENCES users (user_id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 

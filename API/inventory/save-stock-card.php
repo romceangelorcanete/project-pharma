@@ -13,6 +13,7 @@ $itemId = filter_var($body['itemId'] ?? null, FILTER_VALIDATE_INT);
 $lotId = filter_var($body['lotId'] ?? null, FILTER_VALIDATE_INT);
 $month = trim(is_string($body['month'] ?? null) ? $body['month'] : '');
 $beginning = $body['beginningBalance'] ?? null;
+$beginningBalanceScope = $body['beginningBalanceScope'] ?? 'lot';
 $entries = $body['entries'] ?? null;
 $knownIds = $body['knownMovementIds'] ?? [];
 $itemData = $body['item'] ?? null;
@@ -53,7 +54,9 @@ if (!isset($sections[$sectionKey]) || $itemId === false || $itemId < 1 || $lotId
 if (!preg_match('/^(\d{4})-(0[1-9]|1[0-2])$/', $month, $monthParts)) {
     api_json(422, ['error' => 'Month must use YYYY-MM format.']);
 }
-if (!is_numeric($beginning) || !is_finite((float) $beginning) || (float) $beginning < 0 || !is_array($entries) || count($entries) > 1000 || !is_array($knownIds)) {
+if (!is_numeric($beginning) || !is_finite((float) $beginning) || (float) $beginning < 0
+    || !in_array($beginningBalanceScope, ['lot', 'item'], true)
+    || !is_array($entries) || count($entries) > 1000 || !is_array($knownIds)) {
     api_json(422, ['error' => 'Check the Stock Card beginning balance and entries.']);
 }
 if ($itemData !== null && !is_array($itemData)) {
@@ -90,6 +93,7 @@ if (is_array($itemData)) {
 
 $startDate = $month . '-01';
 $endDate = (new DateTimeImmutable($startDate))->modify('+1 month')->format('Y-m-d');
+$itemBeginning = (float) $beginning;
 $year = (int) $monthParts[1];
 $monthNumber = (int) $monthParts[2];
 $normalized = [];
@@ -101,6 +105,8 @@ foreach ($entries as $entry) {
     $issue = $entry['issue'] ?? 0;
     $id = filter_var($entry['movementId'] ?? null, FILTER_VALIDATE_INT);
     $id = ($id === false || $id === null || $id < 1) ? null : $id;
+    $entryLotId = filter_var($entry['lotId'] ?? null, FILTER_VALIDATE_INT);
+    $entryLotId = ($entryLotId === false || $entryLotId === null || $entryLotId < 1) ? null : $entryLotId;
     $reference = trim(is_string($entry['reference'] ?? null) ? $entry['reference'] : '');
     $party = trim(is_string($entry['party'] ?? null) ? $entry['party'] : '');
     $office = trim(is_string($entry['office'] ?? null) ? $entry['office'] : '');
@@ -131,6 +137,7 @@ foreach ($entries as $entry) {
     }
     $normalized[] = [
         'movementId' => $id,
+        'lotId' => $entryLotId,
         'date' => $date,
         'type' => $receipt > 0 ? 'in' : 'out',
         'quantity' => $receipt > 0 ? $receipt : $issue,
@@ -153,20 +160,153 @@ foreach ($submittedIds as $id => $_) {
 
 $connection = api_db();
 try {
+    $connection->exec(
+        'CREATE TABLE IF NOT EXISTS item_lot_retirements (
+            lot_id INT UNSIGNED NOT NULL,
+            retired_year SMALLINT UNSIGNED NOT NULL,
+            retired_month TINYINT UNSIGNED NOT NULL,
+            retired_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (lot_id),
+            CONSTRAINT fk_lot_retirement_lot FOREIGN KEY (lot_id) REFERENCES item_lots (lot_id) ON DELETE CASCADE
+        ) ENGINE=InnoDB'
+    );
     $connection->beginTransaction();
     $lotQuery = $connection->prepare(
         'SELECT l.lot_id, i.item_id, s.stock_type_id, s.name AS section
          FROM item_lots l JOIN items i ON i.item_id = l.item_id
          JOIN stock_types s ON s.stock_type_id = i.stock_type_id
          WHERE l.lot_id = :lot_id AND i.item_id = :item_id
-           AND l.is_active = 1 AND i.is_active = 1 FOR UPDATE'
+           AND i.is_active = 1
+           AND (
+               l.is_active = 1 OR EXISTS (
+                   SELECT 1 FROM item_lot_retirements retired
+                   WHERE retired.lot_id = l.lot_id
+                     AND (retired.retired_year > :retired_year
+                          OR (retired.retired_year = :retired_same_year AND retired.retired_month > :retired_month))
+               ) OR (
+                   NOT EXISTS (SELECT 1 FROM item_lot_retirements known_retirement WHERE known_retirement.lot_id = l.lot_id)
+                   AND EXISTS (
+                       SELECT 1 FROM monthly_balances historical_balance
+                       WHERE historical_balance.lot_id = l.lot_id
+                         AND CONCAT(historical_balance.year, \'-\', LPAD(historical_balance.month, 2, \'0\')) >= :legacy_period
+                   )
+                   AND EXISTS (
+                       SELECT 1 FROM item_lots later_active_lot
+                       JOIN monthly_balances later_active_balance ON later_active_balance.lot_id = later_active_lot.lot_id
+                       WHERE later_active_lot.item_id = i.item_id AND later_active_lot.is_active = 1
+                         AND CONCAT(later_active_balance.year, \'-\', LPAD(later_active_balance.month, 2, \'0\')) > :legacy_active_period
+                   )
+               )
+           ) FOR UPDATE'
     );
-    $lotQuery->execute(['lot_id' => $lotId, 'item_id' => $itemId]);
+    $lotQuery->execute([
+        'lot_id' => $lotId,
+        'item_id' => $itemId,
+        'retired_year' => $year,
+        'retired_same_year' => $year,
+        'retired_month' => $monthNumber,
+        'legacy_period' => $month,
+        'legacy_active_period' => $month,
+    ]);
     $lot = $lotQuery->fetch();
     if (!$lot || $lot['section'] !== $sections[$sectionKey]) {
         $connection->rollBack();
         api_json(404, ['error' => 'The item lot was not found in that section.']);
     }
+
+    // Item Stock Cards can contain movements from several lots. Keep each
+    // saved movement attached to its lot, while allowing only lots visible
+    // for this item and selected month.
+    $visibleLotsQuery = $connection->prepare(
+        'SELECT l.lot_id
+         FROM item_lots l
+         LEFT JOIN item_lot_retirements r ON r.lot_id = l.lot_id
+         WHERE l.item_id = :item_id
+           AND (
+               (l.is_active = 1 AND (
+                   EXISTS (
+                       SELECT 1 FROM monthly_balances saved_balance
+                       WHERE saved_balance.lot_id = l.lot_id
+                         AND saved_balance.year * 100 + saved_balance.month <= :active_cutoff
+                   ) OR (
+                       l.created_at < :created_before
+                       AND NOT EXISTS (
+                           SELECT 1 FROM monthly_balances future_balance
+                           WHERE future_balance.lot_id = l.lot_id
+                             AND future_balance.year * 100 + future_balance.month > :active_future_cutoff
+                       )
+                   )
+               ))
+               OR (l.is_active = 0 AND r.lot_id IS NOT NULL
+                   AND (r.retired_year > :retired_year OR
+                        (r.retired_year = :retired_same_year AND r.retired_month > :retired_month))
+                   AND EXISTS (
+                       SELECT 1 FROM monthly_balances retired_balance
+                       WHERE retired_balance.lot_id = l.lot_id
+                         AND retired_balance.year * 100 + retired_balance.month <= :retired_cutoff
+                   ))
+               OR (l.is_active = 0 AND r.lot_id IS NULL
+                   AND EXISTS (
+                       SELECT 1 FROM monthly_balances legacy_balance
+                       WHERE legacy_balance.lot_id = l.lot_id
+                         AND legacy_balance.year * 100 + legacy_balance.month >= :legacy_cutoff
+                   )
+                   AND EXISTS (
+                       SELECT 1 FROM item_lots later_lot
+                       JOIN monthly_balances later_balance ON later_balance.lot_id = later_lot.lot_id
+                       WHERE later_lot.item_id = l.item_id AND later_lot.is_active = 1
+                         AND later_balance.year * 100 + later_balance.month > :later_cutoff
+                   ))
+           )'
+    );
+    $visibleLotsQuery->execute([
+        'item_id' => $itemId,
+        'active_cutoff' => $year * 100 + $monthNumber,
+        'created_before' => $endDate,
+        'active_future_cutoff' => $year * 100 + $monthNumber,
+        'retired_year' => $year,
+        'retired_same_year' => $year,
+        'retired_month' => $monthNumber,
+        'retired_cutoff' => $year * 100 + $monthNumber,
+        'legacy_cutoff' => $year * 100 + $monthNumber,
+        'later_cutoff' => $year * 100 + $monthNumber,
+    ]);
+    $visibleLotIds = array_fill_keys(array_map('intval', $visibleLotsQuery->fetchAll(PDO::FETCH_COLUMN),), true);
+    foreach ($normalized as &$entry) {
+        $entry['lotId'] = $entry['lotId'] ?? (int) $lotId;
+        if (!isset($visibleLotIds[(int) $entry['lotId']])) {
+            $connection->rollBack();
+            api_json(422, ['error' => 'A Stock Card row refers to a lot that is not available in this month.']);
+        }
+    }
+    unset($entry);
+
+    // Capture the item's combined ending stock before moving current-month
+    // movements between lots. Later month openings must follow the item total,
+    // rather than the replacement lot's old zero balance.
+    $oldItemEndingQuery = $connection->prepare(
+        'SELECT COALESCE(SUM(COALESCE(b.beginning_balance, 0) + COALESCE(movement_totals.delta, 0)), 0)
+         FROM item_lots l
+         LEFT JOIN monthly_balances b ON b.lot_id = l.lot_id AND b.year = :year AND b.month = :month
+         LEFT JOIN (
+             SELECT lot_id, SUM(CASE
+                 WHEN movement_type IN (\'in\', \'adjustment_in\') THEN quantity
+                 WHEN movement_type IN (\'out\', \'adjustment_out\') THEN -quantity
+                 ELSE 0 END) AS delta
+             FROM stock_movements
+             WHERE movement_date >= :start_date AND movement_date < :end_date AND voided_at IS NULL
+             GROUP BY lot_id
+         ) movement_totals ON movement_totals.lot_id = l.lot_id
+         WHERE l.item_id = :item_id AND l.lot_id IN (' . implode(',', array_map('intval', array_keys($visibleLotIds))) . ')'
+    );
+    $oldItemEndingQuery->execute([
+        'year' => $year,
+        'month' => $monthNumber,
+        'start_date' => $startDate,
+        'end_date' => $endDate,
+        'item_id' => $itemId,
+    ]);
+    $oldItemEndingBalance = (float) $oldItemEndingQuery->fetchColumn();
 
     if ($removedLotIds) {
         $activeLotIdsQuery = $connection->prepare(
@@ -186,33 +326,70 @@ try {
             'SELECT lot_id, lot_number FROM item_lots
              WHERE lot_id = :lot_id AND item_id = :item_id AND is_active = 1 FOR UPDATE'
         );
-        $usageQuery = $connection->prepare(
-            'SELECT
-                (SELECT COUNT(*) FROM stock_movements
-                 WHERE lot_id = :movement_lot_id AND voided_at IS NULL) AS active_movements,
-                (SELECT COUNT(*) FROM monthly_balances
-                 WHERE lot_id = :balance_lot_id AND ABS(beginning_balance) > 0.0005) AS nonzero_balances'
-        );
         $deactivateLot = $connection->prepare(
             'UPDATE item_lots SET is_active = 0
              WHERE lot_id = :lot_id AND item_id = :item_id AND is_active = 1'
         );
+        $retireLot = $connection->prepare(
+            'INSERT INTO item_lot_retirements (lot_id, retired_year, retired_month)
+             VALUES (:lot_id, :year, :month)
+             ON DUPLICATE KEY UPDATE retired_year = VALUES(retired_year), retired_month = VALUES(retired_month), retired_at = CURRENT_TIMESTAMP'
+        );
+        $currentLotMovements = $connection->prepare(
+            'SELECT movement_id, movement_type, movement_date, quantity, counterparty, reference, remarks, days_to_consume
+             FROM stock_movements
+             WHERE lot_id = :lot_id AND movement_date >= :start_date AND movement_date < :end_date
+               AND voided_at IS NULL FOR UPDATE'
+        );
+        $moveCurrentLotMovement = $connection->prepare(
+            'UPDATE stock_movements SET lot_id = :target_lot_id
+             WHERE movement_id = :movement_id AND lot_id = :source_lot_id'
+        );
+        $movementTransferAudit = $connection->prepare(
+            'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, before_data, after_data)
+             VALUES (:user_id, \'stock_card.lot_movement_reassigned\', \'stock_movement\', :movement_id, :before_data, :after_data)'
+        );
         foreach ($removedLotIds as $removedLotId) {
+            if ($removedLotId === (int) $lotId) {
+                $connection->rollBack();
+                api_json(422, ['error' => 'Keep the replacement lot active when removing another lot.']);
+            }
             $removedLotQuery->execute(['lot_id' => $removedLotId, 'item_id' => $itemId]);
             $removedLot = $removedLotQuery->fetch();
             if (!$removedLot) {
                 $connection->rollBack();
                 api_json(409, ['error' => 'A lot selected for removal is no longer active. Refresh the inventory and try again.']);
             }
-            $usageQuery->execute([
-                'movement_lot_id' => $removedLotId,
-                'balance_lot_id' => $removedLotId,
+            // Retire the lot for the selected month, but keep its current-month
+            // receipts and issues by attaching them to the surviving lot.
+            // Earlier-month movements remain on the retired lot as history.
+            $currentLotMovements->execute([
+                'lot_id' => $removedLotId,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
             ]);
-            $usage = $usageQuery->fetch();
-            if ((int) $usage['active_movements'] > 0 || (int) $usage['nonzero_balances'] > 0) {
-                $connection->rollBack();
-                api_json(409, ['error' => 'Lot ' . ($removedLot['lot_number'] ?: $removedLotId) . ' has stock or movement history and cannot be removed. Keep it and edit its details instead.']);
+            foreach ($currentLotMovements->fetchAll(PDO::FETCH_ASSOC) as $currentMovement) {
+                $moveCurrentLotMovement->execute([
+                    'target_lot_id' => $lotId,
+                    'movement_id' => (int) $currentMovement['movement_id'],
+                    'source_lot_id' => $removedLotId,
+                ]);
+                $movementTransferAudit->execute([
+                    'user_id' => $user['id'],
+                    'movement_id' => (int) $currentMovement['movement_id'],
+                    'before_data' => json_encode([
+                        'lotId' => $removedLotId,
+                        'lotNumber' => $removedLot['lot_number'],
+                        'movement' => $currentMovement,
+                    ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                    'after_data' => json_encode([
+                        'lotId' => (int) $lotId,
+                        'month' => $month,
+                        'movement' => $currentMovement,
+                    ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                ]);
             }
+            $retireLot->execute(['lot_id' => $removedLotId, 'year' => $year, 'month' => $monthNumber]);
             $deactivateLot->execute(['lot_id' => $removedLotId, 'item_id' => $itemId]);
         }
     }
@@ -233,7 +410,7 @@ try {
         );
         $updateExistingLot = $connection->prepare(
             'UPDATE item_lots SET lot_number = :lot_number, expiry_date = :expiry_date
-             WHERE lot_id = :lot_id AND item_id = :item_id AND is_active = 1'
+             WHERE lot_id = :lot_id AND item_id = :item_id'
         );
         foreach ($normalizedAdditionalLots as $additionalLot) {
             $bindings = [
@@ -243,9 +420,33 @@ try {
             ];
             if ($additionalLot['lotId'] !== null) {
                 $existingLot = $connection->prepare(
-                    'SELECT lot_id FROM item_lots WHERE lot_id = :lot_id AND item_id = :item_id AND is_active = 1 FOR UPDATE'
+                    'SELECT l.lot_id FROM item_lots l
+                     LEFT JOIN item_lot_retirements retired ON retired.lot_id = l.lot_id
+                     WHERE l.lot_id = :lot_id AND l.item_id = :item_id
+                       AND (l.is_active = 1 OR (retired.lot_id IS NOT NULL AND
+                            (retired.retired_year > :retired_year OR
+                             (retired.retired_year = :retired_same_year AND retired.retired_month > :retired_month)))
+                            OR (retired.lot_id IS NULL AND EXISTS (
+                                SELECT 1 FROM monthly_balances historical_balance
+                                WHERE historical_balance.lot_id = l.lot_id
+                                  AND CONCAT(historical_balance.year, \'-\', LPAD(historical_balance.month, 2, \'0\')) >= :legacy_period
+                            ) AND EXISTS (
+                                SELECT 1 FROM item_lots later_active_lot
+                                JOIN monthly_balances later_active_balance ON later_active_balance.lot_id = later_active_lot.lot_id
+                                WHERE later_active_lot.item_id = l.item_id AND later_active_lot.is_active = 1
+                                  AND CONCAT(later_active_balance.year, \'-\', LPAD(later_active_balance.month, 2, \'0\')) > :legacy_active_period
+                            )))
+                     FOR UPDATE'
                 );
-                $existingLot->execute(['lot_id' => $additionalLot['lotId'], 'item_id' => $itemId]);
+                $existingLot->execute([
+                    'lot_id' => $additionalLot['lotId'],
+                    'item_id' => $itemId,
+                    'retired_year' => $year,
+                    'retired_same_year' => $year,
+                    'retired_month' => $monthNumber,
+                    'legacy_period' => $month,
+                    'legacy_active_period' => $month,
+                ]);
                 if ($existingLot->fetchColumn() === false) {
                     $connection->rollBack();
                     api_json(409, ['error' => 'One of the item lots changed. Refresh the inventory and try again.']);
@@ -358,24 +559,225 @@ try {
                 ? (float) $historical['quantity'] : -(float) $historical['quantity'];
         }
     }
+    $consolidatedHistoricalBalance = $historicalBalance;
+    $periodRetirementQuery = $connection->prepare(
+        'SELECT 1 FROM item_lot_retirements r
+         JOIN item_lots l ON l.lot_id = r.lot_id
+         WHERE l.item_id = :item_id AND r.retired_year = :year AND r.retired_month = :month
+         LIMIT 1'
+    );
+    $periodRetirementQuery->execute(['item_id' => $itemId, 'year' => $year, 'month' => $monthNumber]);
+    $hasPeriodRetirements = $periodRetirementQuery->fetchColumn() !== false;
+    $needsConsolidatedOpening = $removedLotIds || $hasPeriodRetirements;
+    if ($needsConsolidatedOpening) {
+        // When lots are removed, fold their prior-month stock into the
+        // surviving lot's opening balance. This is an opening-balance
+        // consolidation, not a new receipt/transfer movement.
+        $consolidationLotsQuery = $connection->prepare(
+            'SELECT l.lot_id
+             FROM item_lots l
+             LEFT JOIN item_lot_retirements retired ON retired.lot_id = l.lot_id
+             WHERE l.item_id = :item_id
+               AND (l.is_active = 1 OR retired.retired_year > :year
+                    OR (retired.retired_year = :same_year AND retired.retired_month >= :month))'
+        );
+        $consolidationLotsQuery->execute([
+            'item_id' => $itemId,
+            'year' => $year,
+            'same_year' => $year,
+            'month' => $monthNumber,
+        ]);
+        $consolidatedHistoricalBalance = 0.0;
+        $lotBalanceQuery = $connection->prepare(
+            'SELECT year, month, beginning_balance FROM monthly_balances
+             WHERE lot_id = :lot_id
+               AND (year < :year OR (year = :same_year AND month < :month))
+             ORDER BY year DESC, month DESC LIMIT 1'
+        );
+        $currentOpeningQuery = $connection->prepare(
+            'SELECT beginning_balance FROM monthly_balances
+             WHERE lot_id = :lot_id AND year = :year AND month = :month'
+        );
+        $lotMovementQuery = $connection->prepare(
+            'SELECT COALESCE(SUM(CASE
+                 WHEN movement_type IN (\'in\', \'adjustment_in\') THEN quantity
+                 WHEN movement_type IN (\'out\', \'adjustment_out\') THEN -quantity
+                 ELSE 0 END), 0)
+             FROM stock_movements
+             WHERE lot_id = :lot_id AND movement_date >= :start_date AND movement_date < :end_date
+               AND voided_at IS NULL'
+        );
+        foreach ($consolidationLotsQuery->fetchAll(PDO::FETCH_COLUMN) as $consolidationLotId) {
+            $lotBalanceQuery->execute([
+                'lot_id' => (int) $consolidationLotId,
+                'year' => $year,
+                'same_year' => $year,
+                'month' => $monthNumber,
+            ]);
+            $lotSnapshot = $lotBalanceQuery->fetch(PDO::FETCH_ASSOC);
+            if (!$lotSnapshot) {
+                // First recorded month: its saved opening is the carried stock
+                // that must move to the replacement lot. Its movements are
+                // reassigned separately and must not be counted here.
+                $currentOpeningQuery->execute([
+                    'lot_id' => (int) $consolidationLotId,
+                    'year' => $year,
+                    'month' => $monthNumber,
+                ]);
+                $currentOpening = $currentOpeningQuery->fetchColumn();
+                if ($currentOpening !== false) $consolidatedHistoricalBalance += (float) $currentOpening;
+                continue;
+            }
+            $lotSnapshotStart = sprintf('%04d-%02d-01', (int) $lotSnapshot['year'], (int) $lotSnapshot['month']);
+            $lotMovementQuery->execute([
+                'lot_id' => (int) $consolidationLotId,
+                'start_date' => $lotSnapshotStart,
+                'end_date' => $startDate,
+            ]);
+            $consolidatedHistoricalBalance += (float) $lotSnapshot['beginning_balance']
+                + (float) $lotMovementQuery->fetchColumn();
+        }
+    }
     $currentMonthBalance = $connection->prepare(
         'SELECT beginning_balance FROM monthly_balances WHERE lot_id = :lot_id AND year = :year AND month = :month'
     );
     $currentMonthBalance->execute(['lot_id' => $lotId, 'year' => $year, 'month' => $monthNumber]);
     $savedCurrentBalance = $currentMonthBalance->fetchColumn();
-    if ($priorSnapshot && abs((float) $beginning - $historicalBalance) > 0.0005) {
+    $matchesPriorBalance = abs((float) $beginning - $historicalBalance) <= 0.0005;
+    $matchesConsolidatedBalance = $needsConsolidatedOpening
+        && abs((float) $beginning - $consolidatedHistoricalBalance) <= 0.0005;
+    if ($needsConsolidatedOpening && !$matchesConsolidatedBalance) {
+        // Removing old lots starts the selected month's replacement lot with
+        // the database-calculated total from the prior month. Do not reject a
+        // stale client-side sum here; retirements and lot edits can change that
+        // total while the form is open.
+        $beginning = $consolidatedHistoricalBalance;
+        $itemBeginning = $consolidatedHistoricalBalance;
+        $matchesConsolidatedBalance = true;
+    }
+    $priorItemSnapshotQuery = $connection->prepare(
+        'SELECT 1 FROM item_lots previous_item_lot
+         JOIN monthly_balances previous_item_balance ON previous_item_balance.lot_id = previous_item_lot.lot_id
+         WHERE previous_item_lot.item_id = :item_id
+           AND (previous_item_balance.year < :year
+                OR (previous_item_balance.year = :same_year AND previous_item_balance.month < :month))
+         LIMIT 1'
+    );
+    $priorItemSnapshotQuery->execute([
+        'item_id' => $itemId,
+        'year' => $year,
+        'same_year' => $year,
+        'month' => $monthNumber,
+    ]);
+    $hasPriorItemSnapshot = $priorItemSnapshotQuery->fetchColumn() !== false;
+    // Validate the item's opening from its complete history. A selected lot
+    // can have zero balance while another lot carries the item's stock.
+    $priorItemHistoricalBalance = 0.0;
+    $matchesPriorItemBalance = false;
+    if ($hasPriorItemSnapshot) {
+        $firstItemPeriodQuery = $connection->prepare(
+            'SELECT MIN(balance.year * 100 + balance.month)
+             FROM monthly_balances balance
+             JOIN item_lots item_lot ON item_lot.lot_id = balance.lot_id
+             WHERE item_lot.item_id = :item_id'
+        );
+        $firstItemPeriodQuery->execute(['item_id' => $itemId]);
+        $firstItemPeriodNumber = (int) $firstItemPeriodQuery->fetchColumn();
+        if ($firstItemPeriodNumber > 0) {
+            $firstItemYear = intdiv($firstItemPeriodNumber, 100);
+            $firstItemMonth = $firstItemPeriodNumber % 100;
+            $firstItemStart = sprintf('%04d-%02d-01', $firstItemYear, $firstItemMonth);
+            $firstItemOpeningQuery = $connection->prepare(
+                'SELECT COALESCE(SUM(balance.beginning_balance), 0)
+                 FROM monthly_balances balance
+                 JOIN item_lots item_lot ON item_lot.lot_id = balance.lot_id
+                 WHERE item_lot.item_id = :item_id AND balance.year = :year AND balance.month = :month'
+            );
+            $firstItemOpeningQuery->execute([
+                'item_id' => $itemId,
+                'year' => $firstItemYear,
+                'month' => $firstItemMonth,
+            ]);
+            $priorItemHistoricalBalance = (float) $firstItemOpeningQuery->fetchColumn();
+            $priorItemMovementQuery = $connection->prepare(
+                'SELECT COALESCE(SUM(CASE
+                     WHEN movement_type IN (\'in\', \'adjustment_in\') THEN quantity
+                     WHEN movement_type IN (\'out\', \'adjustment_out\') THEN -quantity
+                     ELSE 0 END), 0)
+                 FROM stock_movements movement
+                 JOIN item_lots item_lot ON item_lot.lot_id = movement.lot_id
+                 WHERE item_lot.item_id = :item_id
+                   AND movement.movement_date >= :start_date
+                   AND movement.movement_date < :end_date
+                   AND movement.voided_at IS NULL'
+            );
+            $priorItemMovementQuery->execute([
+                'item_id' => $itemId,
+                'start_date' => $firstItemStart,
+                'end_date' => $startDate,
+            ]);
+            $priorItemHistoricalBalance += (float) $priorItemMovementQuery->fetchColumn();
+            $itemBeginning = $priorItemHistoricalBalance;
+            if (!$needsConsolidatedOpening) {
+                $otherOpeningQuery = $connection->prepare(
+                    'SELECT COALESCE(SUM(balance.beginning_balance), 0)
+                     FROM monthly_balances balance
+                     JOIN item_lots item_lot ON item_lot.lot_id = balance.lot_id
+                     WHERE item_lot.item_id = :item_id AND item_lot.lot_id <> :lot_id
+                       AND balance.year = :year AND balance.month = :month'
+                );
+                $otherOpeningQuery->execute([
+                    'item_id' => $itemId,
+                    'lot_id' => $lotId,
+                    'year' => $year,
+                    'month' => $monthNumber,
+                ]);
+                $otherOpeningBalance = (float) $otherOpeningQuery->fetchColumn();
+                // Restore the prior item ending while accounting for sibling
+                // lots that already have an opening saved in this period.
+                $beginning = max(0.0, $priorItemHistoricalBalance - $otherOpeningBalance);
+                $matchesPriorItemBalance = abs((float) $beginning + $otherOpeningBalance - $priorItemHistoricalBalance) <= 0.0005;
+            } else {
+                $matchesPriorItemBalance = abs((float) $beginning - $priorItemHistoricalBalance) <= 0.0005;
+            }
+        }
+    }
+    if (!$hasPriorItemSnapshot && $beginningBalanceScope === 'item' && !$needsConsolidatedOpening) {
+        $otherOpeningQuery = $connection->prepare(
+            'SELECT COALESCE(SUM(balance.beginning_balance), 0)
+             FROM monthly_balances balance
+             JOIN item_lots item_lot ON item_lot.lot_id = balance.lot_id
+             WHERE item_lot.item_id = :item_id AND item_lot.lot_id <> :lot_id
+               AND balance.year = :year AND balance.month = :month'
+        );
+        $otherOpeningQuery->execute([
+            'item_id' => $itemId,
+            'lot_id' => $lotId,
+            'year' => $year,
+            'month' => $monthNumber,
+        ]);
+        $beginning = max(0.0, (float) $beginning - (float) $otherOpeningQuery->fetchColumn());
+    }
+    $invalidCarryForwardOpening = $priorSnapshot
+        ? (!$matchesPriorBalance && !$matchesConsolidatedBalance && !$matchesPriorItemBalance)
+        : ($hasPriorItemSnapshot && (float) $beginning > 0.0005
+            && !$matchesConsolidatedBalance && !$matchesPriorItemBalance);
+    if ($invalidCarryForwardOpening) {
         $connection->rollBack();
         api_json(409, ['error' => 'This is a carry-forward month. Its beginning balance must match the previous month’s saved ending balance.']);
     }
 
     $existingQuery = $connection->prepare(
-        'SELECT movement_id, movement_type, movement_date, quantity, counterparty,
-                reference, remarks, days_to_consume
-         FROM stock_movements WHERE lot_id = :lot_id AND movement_date >= :start_date
-           AND movement_date < :end_date AND voided_at IS NULL
-         ORDER BY movement_date, movement_id FOR UPDATE'
+        'SELECT m.movement_id, m.lot_id, m.movement_type, m.movement_date, m.quantity, m.counterparty,
+                m.reference, m.remarks, m.days_to_consume
+         FROM stock_movements m
+         JOIN item_lots l ON l.lot_id = m.lot_id
+         WHERE l.item_id = :item_id AND m.lot_id IN (' . implode(',', array_map('intval', array_keys($visibleLotIds))) . ')
+           AND m.movement_date >= :start_date
+           AND m.movement_date < :end_date AND m.voided_at IS NULL
+         ORDER BY m.movement_date, m.movement_id FOR UPDATE'
     );
-    $existingQuery->execute(['lot_id' => $lotId, 'start_date' => $startDate, 'end_date' => $endDate]);
+    $existingQuery->execute(['item_id' => $itemId, 'start_date' => $startDate, 'end_date' => $endDate]);
     $existingRows = $existingQuery->fetchAll();
     $existingById = [];
     foreach ($existingRows as $existing) $existingById[(int) $existing['movement_id']] = $existing;
@@ -405,7 +807,7 @@ try {
                  VALUES (:lot_id, :movement_type, :movement_date, :quantity, :counterparty, :reference, :remarks, :days_to_consume, :recorded_by)'
             );
             $insert->execute([
-                'lot_id' => $lotId, 'movement_type' => $entry['type'], 'movement_date' => $entry['date'],
+                'lot_id' => $entry['lotId'], 'movement_type' => $entry['type'], 'movement_date' => $entry['date'],
                 'quantity' => $entry['quantity'], 'counterparty' => $entry['counterparty'] ?: null,
                 'reference' => $entry['reference'] ?: null, 'remarks' => $entry['remarks'] ?: null,
                 'days_to_consume' => $entry['days'] ?: null, 'recorded_by' => $user['id'],
@@ -423,13 +825,13 @@ try {
         $retained[$id] = true;
         $old = $existingById[$id];
         $update = $connection->prepare(
-            'UPDATE stock_movements SET movement_type = :movement_type, movement_date = :movement_date,
+            'UPDATE stock_movements SET lot_id = :lot_id, movement_type = :movement_type, movement_date = :movement_date,
                 quantity = :quantity, counterparty = :counterparty, reference = :reference,
                 remarks = :remarks, days_to_consume = :days_to_consume
              WHERE movement_id = :movement_id'
         );
         $update->execute([
-            'movement_type' => $entry['type'], 'movement_date' => $entry['date'], 'quantity' => $entry['quantity'],
+            'lot_id' => $entry['lotId'], 'movement_type' => $entry['type'], 'movement_date' => $entry['date'], 'quantity' => $entry['quantity'],
             'counterparty' => $entry['counterparty'] ?: null, 'reference' => $entry['reference'] ?: null,
             'remarks' => $entry['remarks'] ?: null, 'days_to_consume' => $entry['days'] ?: null, 'movement_id' => $id,
         ]);
@@ -468,12 +870,14 @@ try {
     ]);
 
     $finalRowsQuery = $connection->prepare(
-        'SELECT movement_type, movement_date, quantity FROM stock_movements
-         WHERE lot_id = :lot_id AND movement_date >= :start_date AND movement_date < :end_date
-           AND voided_at IS NULL ORDER BY movement_date, movement_id'
+        'SELECT m.movement_type, m.movement_date, m.quantity
+         FROM stock_movements m
+         JOIN item_lots l ON l.lot_id = m.lot_id
+         WHERE l.item_id = :item_id AND m.movement_date >= :start_date AND m.movement_date < :end_date
+           AND m.voided_at IS NULL ORDER BY m.movement_date, m.movement_id'
     );
-    $finalRowsQuery->execute(['lot_id' => $lotId, 'start_date' => $startDate, 'end_date' => $endDate]);
-    $balance = (float) $beginning;
+    $finalRowsQuery->execute(['item_id' => $itemId, 'start_date' => $startDate, 'end_date' => $endDate]);
+    $balance = $itemBeginning;
     foreach ($finalRowsQuery->fetchAll() as $movement) {
         $balance += in_array($movement['movement_type'], ['in', 'adjustment_in'], true)
             ? (float) $movement['quantity'] : -(float) $movement['quantity'];
@@ -482,29 +886,77 @@ try {
             api_json(409, ['error' => 'These Stock Card changes would make the stock balance negative. Correct the entries and try again.']);
         }
     }
-    $futureRowsQuery = $connection->prepare(
-        'SELECT movement_type, movement_date, quantity FROM stock_movements
-         WHERE lot_id = :lot_id AND movement_date >= :end_date AND voided_at IS NULL
-         ORDER BY movement_date, movement_id'
-    );
-    $futureRowsQuery->execute(['lot_id' => $lotId, 'end_date' => $endDate]);
-    foreach ($futureRowsQuery->fetchAll() as $futureMovement) {
-        $balance += in_array($futureMovement['movement_type'], ['in', 'adjustment_in'], true)
-            ? (float) $futureMovement['quantity'] : -(float) $futureMovement['quantity'];
-        if ($balance < -0.0005) {
-            $connection->rollBack();
-            api_json(409, [
-                'error' => 'These Stock Card changes would make the balance negative on '
-                    . $futureMovement['movement_date'] . '. Correct the later movements first.',
-            ]);
-        }
-    }
     $audit->execute([
         'user_id' => $user['id'], 'action' => 'stock_card.saved', 'entity_type' => 'monthly_balance',
         'entity_id' => $lotId, 'before_data' => json_encode(['beginningBalance' => $savedCurrentBalance === false ? $historicalBalance : (float) $savedCurrentBalance], JSON_THROW_ON_ERROR),
         'after_data' => json_encode(['month' => $month, 'beginningBalance' => (float) $beginning, 'endingBalance' => $balance], JSON_THROW_ON_ERROR),
     ]);
-    carry_forward_lot_balances($connection, $lotId, $year, $monthNumber);
+    $postSaveVisibleLotsQuery = $connection->prepare(
+        'SELECT l.lot_id
+         FROM item_lots l
+         LEFT JOIN item_lot_retirements r ON r.lot_id = l.lot_id
+         WHERE l.item_id = :item_id
+           AND (
+               (l.is_active = 1 AND (
+                   EXISTS (SELECT 1 FROM monthly_balances b WHERE b.lot_id = l.lot_id
+                           AND b.year * 100 + b.month <= :active_cutoff)
+                   OR (l.created_at < :created_before AND NOT EXISTS (
+                       SELECT 1 FROM monthly_balances f WHERE f.lot_id = l.lot_id
+                         AND f.year * 100 + f.month > :future_cutoff
+                   ))
+               ))
+               OR (l.is_active = 0 AND r.lot_id IS NOT NULL
+                   AND (r.retired_year > :retired_year OR
+                        (r.retired_year = :retired_same_year AND r.retired_month > :retired_month))
+                   AND EXISTS (SELECT 1 FROM monthly_balances b WHERE b.lot_id = l.lot_id
+                               AND b.year * 100 + b.month <= :retired_cutoff))
+               OR (l.is_active = 0 AND r.lot_id IS NULL
+                   AND EXISTS (SELECT 1 FROM monthly_balances b WHERE b.lot_id = l.lot_id
+                               AND b.year * 100 + b.month >= :legacy_cutoff)
+                   AND EXISTS (SELECT 1 FROM item_lots ll
+                               JOIN monthly_balances lb ON lb.lot_id = ll.lot_id
+                               WHERE ll.item_id = l.item_id AND ll.is_active = 1
+                                 AND lb.year * 100 + lb.month > :later_cutoff))
+           )'
+    );
+    $postSaveVisibleLotsQuery->execute([
+        'item_id' => $itemId,
+        'active_cutoff' => $year * 100 + $monthNumber,
+        'created_before' => $endDate,
+        'future_cutoff' => $year * 100 + $monthNumber,
+        'retired_year' => $year,
+        'retired_same_year' => $year,
+        'retired_month' => $monthNumber,
+        'retired_cutoff' => $year * 100 + $monthNumber,
+        'legacy_cutoff' => $year * 100 + $monthNumber,
+        'later_cutoff' => $year * 100 + $monthNumber,
+    ]);
+    $postSaveVisibleLotIds = array_map('intval', $postSaveVisibleLotsQuery->fetchAll(PDO::FETCH_COLUMN));
+    if (!$postSaveVisibleLotIds) $postSaveVisibleLotIds = [(int) $lotId];
+    $newItemEndingQuery = $connection->prepare(
+        'SELECT COALESCE(SUM(COALESCE(b.beginning_balance, 0) + COALESCE(movement_totals.delta, 0)), 0)
+         FROM item_lots l
+         LEFT JOIN monthly_balances b ON b.lot_id = l.lot_id AND b.year = :year AND b.month = :month
+         LEFT JOIN (
+             SELECT lot_id, SUM(CASE
+                 WHEN movement_type IN (\'in\', \'adjustment_in\') THEN quantity
+                 WHEN movement_type IN (\'out\', \'adjustment_out\') THEN -quantity
+                 ELSE 0 END) AS delta
+             FROM stock_movements
+             WHERE movement_date >= :start_date AND movement_date < :end_date AND voided_at IS NULL
+             GROUP BY lot_id
+         ) movement_totals ON movement_totals.lot_id = l.lot_id
+         WHERE l.item_id = :item_id AND l.lot_id IN (' . implode(',', $postSaveVisibleLotIds) . ')'
+    );
+    $newItemEndingQuery->execute([
+        'year' => $year,
+        'month' => $monthNumber,
+        'start_date' => $startDate,
+        'end_date' => $endDate,
+        'item_id' => $itemId,
+    ]);
+    $newItemEndingBalance = (float) $newItemEndingQuery->fetchColumn();
+    carry_forward_lot_balances($connection, $lotId, $year, $monthNumber, $newItemEndingBalance - $oldItemEndingBalance);
     $connection->commit();
 } catch (PDOException $error) {
     if ($connection->inTransaction()) $connection->rollBack();

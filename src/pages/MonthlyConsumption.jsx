@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ExportEstockButton from "../components/ExportEstockButton.jsx";
 import { requestJson } from "../services/api.js";
+import { subscribeInventoryDataChanged } from "../utils/inventorySync.js";
 import "./MonthlyConsumption.css";
 
 const monthNames = [
@@ -82,7 +83,7 @@ function MonthlyConsumptionSection({ section, search, year, monthNumber }) {
           </thead>
           <tbody>
             {visibleRows.map((item) => {
-              const dpri = numericPrice(item.dpri);
+              const dpri = numericPrice(item.annualDpri ?? item.dpri);
               const monthlyValues = item.monthlyByMonth;
               const totalConsumption = monthlyValues.reduce(
                 (total, value) => total + value,
@@ -128,6 +129,7 @@ export default function MonthlyConsumption({
   onStockMonthChange,
   preparedBy,
   preparedByPosition,
+  csrfToken,
 }) {
   const [search, setSearch] = useState("");
   const [yearPickerOpen, setYearPickerOpen] = useState(false);
@@ -137,20 +139,14 @@ export default function MonthlyConsumption({
   const [annualData, setAnnualData] = useState({ year: null, status: "loading", rows: null });
   useEffect(() => {
     let cancelled = false;
-    setAnnualData({ year, status: "loading", rows: null });
     const loadAnnualData = async () => {
-      const months = Array.from({ length: 12 }, (_, index) =>
-        `${year}-${String(index + 1).padStart(2, "0")}`,
-      );
+      setAnnualData({ year, status: "loading", rows: null });
       try {
         const sectionResults = await Promise.all(sections.map(async (section) => {
-          const results = await Promise.all(months.map(async (period) => {
-            const result = await requestJson(
-              `/api/inventory/index.php?section=${section.id}&month=${encodeURIComponent(period)}`,
-            );
-            return Array.isArray(result.rows) ? result.rows : [];
-          }));
-          return [section.id, results];
+          const result = await requestJson(
+            `/api/inventory/monthly-consumption.php?section=${section.id}&year=${year}`,
+          );
+          return [section.id, Array.isArray(result.rows) ? result.rows : []];
         }));
         if (!cancelled) setAnnualData({ year, status: "ready", rows: Object.fromEntries(sectionResults) });
       } catch {
@@ -158,23 +154,20 @@ export default function MonthlyConsumption({
       }
     };
     loadAnnualData();
-    return () => { cancelled = true; };
+    const unsubscribe = subscribeInventoryDataChanged(loadAnnualData);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [year]);
   const annualRowsBySection = annualData.year === year ? annualData.rows : null;
-  const regularRowsByMonth = annualRowsBySection?.regular || Array.from({ length: 12 }, () => []);
-  const donationRowsByMonth = annualRowsBySection?.donation || Array.from({ length: 12 }, () => []);
-  const mhmapRowsByMonth = annualRowsBySection?.mhmap || Array.from({ length: 12 }, () => []);
   const sectionRows = useMemo(
-    () => ({
-      regular: combineYearRows(regularRowsByMonth),
-      donation: combineYearRows(donationRowsByMonth),
-      mhmap: combineYearRows(mhmapRowsByMonth),
-    }),
-    [regularRowsByMonth, donationRowsByMonth, mhmapRowsByMonth],
+    () => annualRowsBySection || { regular: [], donation: [], mhmap: [] },
+    [annualRowsBySection],
   );
-  const regularRows = regularRowsByMonth[monthNumber - 1] || [];
-  const donationRows = donationRowsByMonth[monthNumber - 1] || [];
-  const mhmapRows = mhmapRowsByMonth[monthNumber - 1] || [];
+  const regularRows = sectionRows.regular;
+  const donationRows = sectionRows.donation;
+  const mhmapRows = sectionRows.mhmap;
   const annualStatus = annualData.year === year ? annualData.status : "loading";
   const firstYear = Math.min(2026, year);
   const lastYear = Math.max(2100, year);
@@ -295,6 +288,8 @@ export default function MonthlyConsumption({
               preparedBy={preparedBy}
               preparedByPosition={preparedByPosition}
               disabled={annualStatus !== "ready"}
+              csrfToken={csrfToken}
+              onStockMonthChange={onStockMonthChange}
             />
           </div>
         </div>
@@ -318,23 +313,6 @@ export default function MonthlyConsumption({
       </section>
     </div>
   );
-}
-
-function combineYearRows(rowsByMonth) {
-  const itemsById = new Map();
-  rowsByMonth.forEach((rows, monthIndex) => {
-    rows.forEach((item) => {
-      const id = String(item.itemId ?? item.stockNo ?? item.no ?? item.id ?? item.name);
-      const current = itemsById.get(id) || {
-        ...item,
-        monthlyByMonth: Array(12).fill(0),
-      };
-      current.monthlyByMonth[monthIndex] += Number(item.monthly) || 0;
-      if (item.dpri) current.dpri = item.dpri;
-      itemsById.set(id, current);
-    });
-  });
-  return [...itemsById.values()];
 }
 
 function SearchIcon() {

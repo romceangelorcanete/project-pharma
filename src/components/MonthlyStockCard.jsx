@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import MonthYearPicker from "./MonthYearPicker.jsx";
 import formatDateMDY from "../utils/formatDateMDY.js";
 
@@ -11,6 +12,7 @@ export default function MonthlyStockCard({
   monthLabel = "November 2026",
   onItemClick,
   onStockMonthChange,
+  onDailyConsumptionChange,
 }) {
   const [year, month] = (stockMonth || "2026-11").split("-").map(Number);
   const days = Array.from(
@@ -192,14 +194,14 @@ export default function MonthlyStockCard({
               </td>
               <td className="ledger-beginning">{item.beginning}</td>
               <td className="ledger-delivery ledger-multiline">
-                {item.deliveries.map((entry, index) => (
+                {(item.displayDeliveries || item.deliveries).map((entry, index) => (
                   <span key={`${entry.date}-${index}`}>
                     {formatDateMDY(entry.date)}
                   </span>
                 ))}
               </td>
               <td className="ledger-qty ledger-multiline">
-                {item.deliveries.map((entry, index) => (
+                {(item.displayDeliveries || item.deliveries).map((entry, index) => (
                   <span key={`${entry.date}-${index}`}>
                     {entry.qty}
                     <small>{entry.vendor}</small>
@@ -208,7 +210,15 @@ export default function MonthlyStockCard({
               </td>
               {days.map((day) => (
                 <td className="ledger-day" key={day}>
-                  {item.daily[day] || ""}
+                  {onDailyConsumptionChange ? (
+                    <DailyConsumptionCell
+                      key={`${item.itemId}-${day}-${item.daily[day] || 0}`}
+                      item={item}
+                      day={day}
+                      value={item.daily[day] || ""}
+                      onSave={onDailyConsumptionChange}
+                    />
+                  ) : (item.daily[day] || "")}
                 </td>
               ))}
               <td
@@ -227,5 +237,62 @@ export default function MonthlyStockCard({
         </tbody>
       </table>
     </div>
+  );
+}
+
+function DailyConsumptionCell({ item, day, value, onSave }) {
+  const displayValue = value === "" || Number(value) === 0 ? "" : String(value);
+  const [draft, setDraft] = useState(displayValue);
+  const [saving, setSaving] = useState(false);
+  const skipBlurSave = useRef(false);
+
+  async function commit() {
+    if (skipBlurSave.current) {
+      skipBlurSave.current = false;
+      return;
+    }
+    if (saving) return;
+    const normalized = draft.trim() === "" ? 0 : Number(draft);
+    if (!Number.isFinite(normalized) || normalized < 0) {
+      setDraft(displayValue);
+      return;
+    }
+    if (normalized === (Number(value) || 0)) {
+      setDraft(displayValue);
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await onSave(item, day, normalized);
+      setDraft(saved ? (normalized === 0 ? "" : String(normalized)) : displayValue);
+    } catch {
+      setDraft(displayValue);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <input
+      className="ledger-day-input"
+      type="number"
+      min="0"
+      step="any"
+      inputMode="decimal"
+      aria-label={`${item.name} consumption on day ${day}`}
+      title="Type consumption and press Enter or click outside to save. Clear the cell to reverse the stock out."
+      value={draft}
+      disabled={saving}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") {
+          skipBlurSave.current = true;
+          setDraft(displayValue);
+          event.currentTarget.blur();
+        }
+      }}
+    />
   );
 }

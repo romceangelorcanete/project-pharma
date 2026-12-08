@@ -1,11 +1,15 @@
 import { spawn } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import process from 'node:process'
 
 const root = process.cwd()
 const phpPath = process.env.PHP_CLI || 'C:\\Program Files\\XAMPP\\php\\php.exe'
+const phpUploadTempPath = resolve(root, '.runtime', 'php-upload-tmp')
 const children = []
 let stopping = false
+
+mkdirSync(phpUploadTempPath, { recursive: true })
 
 function stop(code) {
   if (stopping) {
@@ -48,6 +52,10 @@ process.on('SIGINT', () => stop(0))
 process.on('SIGTERM', () => stop(0))
 
 start('PHP API', phpPath, [
+  '-d',
+  `upload_tmp_dir=${phpUploadTempPath}`,
+  '-d',
+  'display_errors=0',
   '-S',
   '127.0.0.1:8081',
   '-t',

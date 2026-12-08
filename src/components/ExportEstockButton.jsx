@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createEstockWorkbook } from "../utils/xlsxTemplateExport.js";
 import { preloadEstockTemplate } from "../utils/xlsxTemplateExport.js";
+import ImportEstockButton from "./ImportEstockButton.jsx";
 import { requestJson } from "../services/api.js";
 import formatDateMDY from "../utils/formatDateMDY.js";
 import groupInventoryLots from "../utils/groupInventoryLots.js";
@@ -33,6 +34,7 @@ async function buildAnnualRows(section, selectedRows, selectedPeriod, year) {
       // Preserve the selected month's current item metadata for the workbook row.
       if (period === selectedPeriod) Object.assign(current, item);
       current.monthlyByMonth[monthIndex] += Number(item.monthly) || 0;
+      if (item.annualDpri !== undefined && item.annualDpri !== null) current.annualDpri = item.annualDpri;
       if (item.dpri) current.dpri = item.dpri;
       itemsById.set(id, current);
     }
@@ -78,6 +80,8 @@ export default function ExportEstockButton({
   stockMonth = "2026-11",
   consumptionYear,
   disabled = false,
+  csrfToken = "",
+  onStockMonthChange,
 }) {
   const [exporting, setExporting] = useState(false);
 
@@ -153,17 +157,24 @@ export default function ExportEstockButton({
   }
 
   return (
-    <button
-      className="regular-export-button"
-      type="button"
-      onClick={downloadWorkbook}
-      disabled={exporting || disabled}
-      aria-busy={exporting}
-    >
-      <svg viewBox="0 0 20 20" aria-hidden="true">
-        <path d="M10 3v9m0 0 3.5-3.5M10 12 6.5 8.5M4 13v3h12v-3" />
-      </svg>
-      {exporting ? "Preparing..." : "Export Excel"}
-    </button>
+    <>
+      <ImportEstockButton
+        csrfToken={csrfToken}
+        disabled={disabled}
+        onStockMonthChange={onStockMonthChange}
+      />
+      <button
+        className="regular-export-button"
+        type="button"
+        onClick={downloadWorkbook}
+        disabled={exporting || disabled}
+        aria-busy={exporting}
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M10 3v9m0 0 3.5-3.5M10 12 6.5 8.5M4 13v3h12v-3" />
+        </svg>
+        {exporting ? "Preparing..." : "Export Excel"}
+      </button>
+    </>
   );
 }

@@ -19,7 +19,7 @@ $connection = api_db();
 try {
     $connection->beginTransaction();
     $itemQuery = $connection->prepare(
-        'SELECT i.item_id, i.item_name, s.name AS section
+        'SELECT i.item_id, i.item_name, i.stock_no, s.name AS section
          FROM items i
          JOIN stock_types s ON s.stock_type_id = i.stock_type_id
          WHERE i.item_id = :item_id AND i.is_active = 1
@@ -31,6 +31,22 @@ try {
         $connection->rollBack();
         api_json(404, ['error' => 'The item was not found in this section.']);
     }
+
+    // Annual consumption import rows are stored without an item foreign key
+    // so report-only rows can be imported. Remove only this item's rows in
+    // its own section when its inventory item is permanently deleted.
+    $deleteConsumptionRows = $connection->prepare(
+        'DELETE FROM monthly_consumption_import_rows
+         WHERE section_name = :section_name
+           AND LOWER(TRIM(item_name)) = LOWER(TRIM(:item_name))
+           AND (stock_no = :stock_no OR stock_no = \'\')'
+    );
+    $deleteConsumptionRows->execute([
+        'section_name' => $item['section'],
+        'item_name' => $item['item_name'],
+        'stock_no' => (string) $item['stock_no'],
+    ]);
+    $deletedConsumptionRows = $deleteConsumptionRows->rowCount();
 
     $lotQuery = $connection->prepare(
         'SELECT lot_id, lot_number FROM item_lots WHERE item_id = :item_id FOR UPDATE'
@@ -121,6 +137,7 @@ try {
             'item' => $item,
             'lots' => $lots,
             'movementCount' => count($movementIds),
+            'monthlyConsumptionRows' => $deletedConsumptionRows,
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         'after_data' => json_encode(['deleted' => true], JSON_THROW_ON_ERROR),
     ]);
@@ -138,4 +155,5 @@ api_json(200, [
     'itemId' => $itemId,
     'lotCount' => count($lots),
     'movementCount' => count($movementIds),
+    'monthlyConsumptionRows' => $deletedConsumptionRows,
 ]);
