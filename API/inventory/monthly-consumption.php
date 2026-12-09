@@ -59,17 +59,18 @@ try {
     $itemsQuery = $connection->prepare(
         'SELECT i.item_id, i.stock_no, i.item_name, i.unit_price, i.dpri_price,
                 EXISTS (
-                  SELECT 1 FROM monthly_balances balance_flag
-                  JOIN item_lots balance_lot ON balance_lot.lot_id = balance_flag.lot_id
-                  WHERE balance_lot.item_id = i.item_id AND balance_flag.year = :balance_exists_year
-                ) AS has_year_balance
+                  SELECT 1 FROM monthly_balances balance_row
+                  JOIN item_lots balance_lot ON balance_lot.lot_id = balance_row.lot_id
+                  WHERE balance_lot.item_id = i.item_id AND balance_row.year <= :nonzero_balance_year
+                    AND balance_row.beginning_balance <> 0
+                ) AS has_nonzero_year_balance
          FROM items i
          JOIN stock_types s ON s.stock_type_id = i.stock_type_id
          WHERE s.name = :section AND i.is_active = 1
            AND (
              EXISTS (
                SELECT 1 FROM monthly_balances b JOIN item_lots l ON l.lot_id = b.lot_id
-               WHERE l.item_id = i.item_id AND b.year = :balance_year
+               WHERE l.item_id = i.item_id AND b.year <= :balance_year
              )
              OR EXISTS (
                SELECT 1 FROM stock_movements m JOIN item_lots l ON l.lot_id = m.lot_id
@@ -85,7 +86,7 @@ try {
     );
     $itemsQuery->execute([
         'section' => $sectionNames[$sectionKey], 'balance_year' => $year,
-        'balance_exists_year' => $year,
+        'nonzero_balance_year' => $year,
         'movement_start' => $startDate, 'movement_end' => $endDate,
         'consumption_year' => $year,
     ]);
@@ -93,7 +94,7 @@ try {
     $balanceItemIds = [];
     foreach ($itemsQuery->fetchAll(PDO::FETCH_ASSOC) as $item) {
         $itemId = (int) $item['item_id'];
-        if ((int) $item['has_year_balance'] === 1) $balanceItemIds[$itemId] = true;
+        if ((int) $item['has_nonzero_year_balance'] === 1) $balanceItemIds[$itemId] = true;
         $rowsByItem[$itemId] = [
             'id' => $itemId,
             'itemId' => $itemId,
@@ -156,10 +157,10 @@ try {
     }
 
     $importedRowsQuery = $connection->prepare(
-        'SELECT stock_no, item_name, month, quantity, dpri_price
+        'SELECT stock_no, item_name, year, month, quantity, dpri_price
          FROM monthly_consumption_import_rows
-         WHERE section_name = :section AND year = :year
-         ORDER BY item_name, stock_no, month'
+         WHERE section_name = :section AND year <= :year
+         ORDER BY year DESC, item_name, stock_no, month'
     );
     $importedRowsQuery->execute(['section' => $sectionNames[$sectionKey], 'year' => $year]);
     $importedRows = $importedRowsQuery->fetchAll(PDO::FETCH_ASSOC);
@@ -170,9 +171,8 @@ try {
         // with actual outgoing movements that are absent from that workbook.
         $rowsByItem = [];
     } else {
-        // Without an imported annual sheet, show only items with an actual
-        // stock-out movement or an explicit annual snapshot. Do not list the
-        // rest of the inventory catalog as zero-consumption rows.
+        // Include items with consumption records and items that have
+        // nonzero stock in the selected year. Keep zero-balance catalog rows hidden.
         $reportItemIds = $movementItemIds + $snapshotItemIds + $balanceItemIds;
         $rowsByItem = array_filter(
             $inventoryRowsByItem,
@@ -182,17 +182,21 @@ try {
     foreach ($importedRows as $importedRow) {
         $stockNo = trim((string) $importedRow['stock_no']);
         $itemName = (string) $importedRow['item_name'];
+        $normalizedItemName = mb_strtolower(trim($itemName));
         $matchedKey = null;
+        $sameNameKeys = [];
         foreach ($inventoryRowsByItem as $key => $existingRow) {
             $existingStockNo = trim((string) ($existingRow['stockNo'] ?? ''));
-            if (($stockNo === '' || $existingStockNo === '' || $existingStockNo === $stockNo)
-                && mb_strtolower(trim((string) $existingRow['name'])) === mb_strtolower(trim($itemName))) {
+            if (mb_strtolower(trim((string) $existingRow['name'])) !== $normalizedItemName) continue;
+            $sameNameKeys[] = $key;
+            if ($stockNo === '' || $existingStockNo === '' || $existingStockNo === $stockNo) {
                 $matchedKey = $key;
-                if (isset($existingRow['itemId'])) {
-                    $matchedInventoryItemIds[(int) $existingRow['itemId']] = true;
-                }
                 break;
             }
+        }
+        if ($matchedKey === null && count($sameNameKeys) === 1) $matchedKey = $sameNameKeys[0];
+        if ($matchedKey !== null && isset($inventoryRowsByItem[$matchedKey]['itemId'])) {
+            $matchedInventoryItemIds[(int) $inventoryRowsByItem[$matchedKey]['itemId']] = true;
         }
         if ($matchedKey !== null && !isset($rowsByItem[$matchedKey])) {
             $rowsByItem[$matchedKey] = $inventoryRowsByItem[$matchedKey];
@@ -213,13 +217,24 @@ try {
                 'annualDpri' => (float) $importedRow['dpri_price'],
             ];
         }
-        $monthIndex = (int) $importedRow['month'] - 1;
-        $rowsByItem[$rowKey]['monthlyByMonth'][$monthIndex] = (float) $importedRow['quantity'];
-        $rowsByItem[$rowKey]['annualDpri'] = (float) $importedRow['dpri_price'];
+        if ((int) $importedRow['year'] === $year) {
+            $monthIndex = (int) $importedRow['month'] - 1;
+            $rowsByItem[$rowKey]['monthlyByMonth'][$monthIndex] = (float) $importedRow['quantity'];
+            $rowsByItem[$rowKey]['annualDpri'] = (float) $importedRow['dpri_price'];
+        } elseif ($rowsByItem[$rowKey]['annualDpri'] === null) {
+            // Keep the newest earlier imported item's price for display while
+            // leaving the selected year's monthly values empty.
+            $rowsByItem[$rowKey]['annualDpri'] = (float) $importedRow['dpri_price'];
+        }
     }
 
     if ($importedRows !== []) {
-        foreach (array_keys($balanceItemIds + $movementItemIds) as $itemId) {
+        foreach (array_keys($balanceItemIds) as $itemId) {
+            if (!isset($matchedInventoryItemIds[$itemId]) && isset($inventoryRowsByItem[$itemId])) {
+                $rowsByItem[$itemId] = $inventoryRowsByItem[$itemId];
+            }
+        }
+        foreach (array_keys($movementItemIds) as $itemId) {
             if (!isset($matchedInventoryItemIds[$itemId]) && isset($inventoryRowsByItem[$itemId])) {
                 $rowsByItem[$itemId] = $inventoryRowsByItem[$itemId];
             }

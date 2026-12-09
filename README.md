@@ -1,6 +1,6 @@
 # JVGH Pharmacy Inventory System
 
-JVGH Pharmacy Inventory System is a React and Vite application with a PHP API and MySQL database for login and user management. Inventory pages currently use sample data in the browser; they are not connected to MySQL.
+JVGH Pharmacy Inventory System is a React and Vite application with a PHP API and MySQL database. Login, user management, inventory, stock movements, and consumption reports use the configured database.
 
 ## Requirements
 
@@ -102,9 +102,9 @@ After `npm run build`, the compiled frontend files are in `dist/`. The Cloudflar
 
 ## Current data scope
 
-- Login and User Management use the PHP API and `pharma_inventory` MySQL database.
-- Regular, Donation, MHMAP, Monthly Consumption, dashboard inventory figures, and related exports use sample/browser data unless a screen explicitly says otherwise.
-- Excel export uses the workbook template in `public/templates/` and downloads a copy; it does not import workbook data into MySQL.
+- Regular, Donation, and MHMAP inventory, stock movements, and Monthly Consumption are loaded from and saved to the `pharma_inventory` MySQL database.
+- Excel imports save inventory and annual consumption data to MySQL. Monthly Consumption combines imported annual values with recorded stock-out movements for the selected year.
+- Excel export uses the workbook template in `public/templates/` and downloads a workbook populated from current database data.
 
 ## Troubleshooting
 

@@ -17,6 +17,16 @@
 .stock-movements-table th, .stock-movements-table td { padding: 10px 9px; border: 1px solid #dce5df; text-align: left; vertical-align: top; }
 .stock-movements-table th { background: #dceaf3; color: #24435c; font-size: 9px; font-weight: 750; text-transform: uppercase; }
 .stock-movements-table td { color: #405449; }
+.stock-movement-remark-editor { min-width: 180px; }
+.stock-movement-remark-editor input { box-sizing: border-box; width: 100%; min-width: 120px; height: 30px; padding: 0 7px; border: 1px solid #dce5df; border-radius: 5px; font: inherit; }
+.stock-movement-action-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.stock-movement-edit-remark-button, .stock-movement-save-remark-button, .stock-movement-cancel-remark-button { margin: 5px 5px 0 0; padding: 5px 7px; border: 1px solid #dce5df; border-radius: 5px; background: #fff; color: #286247; font: inherit; font-size: 9px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.stock-movement-save-remark-button, .stock-movement-cancel-remark-button { margin: 0; }
+.stock-movement-save-remark-button { border-color: #1d6b4c; background: #1d6b4c; color: #fff; }
+.stock-movement-cancel-remark-button { color: #596b60; }
+.stock-movement-edit-remark-button:hover, .stock-movement-cancel-remark-button:hover { background: #f4f8f5; }
+.stock-movement-save-remark-button:hover { background: #155c40; }
+.stock-movement-edit-remark-button:disabled, .stock-movement-save-remark-button:disabled, .stock-movement-cancel-remark-button:disabled { opacity: .6; cursor: wait; }
 .stock-movement-reverse-button { padding: 6px 9px; border: 1px solid #edc9c4; border-radius: 6px; background: #fff; color: #9b3c32; font: inherit; font-size: 9px; font-weight: 700; white-space: nowrap; cursor: pointer; }
 .stock-movement-reverse-button:hover { background: #fff4f2; border-color: #d99d95; }
 .stock-movement-badge { display: inline-flex; padding: 4px 7px; border-radius: 999px; font-size: 9px; font-weight: 700; white-space: nowrap; }

@@ -240,7 +240,7 @@ const inventoryReportGroups = (regularRows, donationRows, mhmapRows) => [
 
 function inventoryReportCellValues(item, rowNumber) {
   const ending = Number(item.ending ?? item.beginning ?? 0)
-  const status = ending <= 0 ? 'OUT OF STOCK' : ending < 100 ? 'CRITICAL STOCK' : 'IN STOCK'
+  const status = ending === 0 ? 'OUT OF STOCK' : ending < 100 ? 'CRITICAL STOCK' : 'IN STOCK'
   const values = {
     A: item.no ?? '',
     B: item.name || '',
@@ -434,7 +434,8 @@ function applyFormulaUpdates(xml, updates) {
     const { formula, value } = pending.get(reference)
     pending.delete(reference)
     const style = existing.match(/\bs="(\d+)"/)?.[1]
-    return `<c r="${reference}"${style ? ` s="${style}"` : ''}><f>${xmlEscape(formula)}</f><v>${xmlEscape(value)}</v></c>`
+    const type = typeof value === 'string' ? ' t="str"' : ''
+    return `<c r="${reference}"${style ? ` s="${style}"` : ''}${type}><f>${xmlEscape(formula)}</f><v>${xmlEscape(value)}</v></c>`
   })
   return xml
 }
@@ -471,6 +472,8 @@ function syncInventoryReportFormulas(xml, groups) {
         ['G', `${source.sheet}!${source.beginning}${sourceRow}`, Number(item?.beginning) || 0],
         ['H', `${source.sheet}!${source.ending}${sourceRow}`, ending],
         ['I', `SUM(J${reportRow}:N${reportRow})`, monthly],
+        ['O', `IF(H${reportRow}=0,"OUT OF STOCK",IF(H${reportRow}<100,"CRITICAL STOCK","IN STOCK"))`,
+          ending === 0 ? 'OUT OF STOCK' : ending < 100 ? 'CRITICAL STOCK' : 'IN STOCK'],
       ]
       for (let week = 0; week < 5; week += 1) {
         reportCells.push([excelColumn(10 + week), `${source.sheet}!${excelColumn(source.weeklyStart + week)}${sourceRow}`, weekly[week]])
@@ -925,11 +928,10 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
           const total = monthlyByMonth
             ? monthlyByMonth.reduce((sum, value) => sum + (Number(value) || 0), 0)
             : Number(item.monthly) || 0
-          const selectedMonth = Number(stockMonth.split('-')[1])
           const hasYearData = Number(stockMonth.slice(0, 4)) === consumptionYear
           const yearlyTotal = hasYearData ? total : 0
           averageFormulaUpdates.set(`P${rowNumber}`, {
-            formula: `O${rowNumber}*Q${rowNumber}`,
+            formula: `SUM(B${rowNumber}:N${rowNumber})*O${rowNumber}`,
             value: (Number(String(item.annualDpri ?? item.dpri ?? '').replace(/[^\d.-]/g, '')) || 0) * yearlyTotal,
           })
           averageFormulaUpdates.set(`Q${rowNumber}`, {
@@ -937,8 +939,8 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
             value: yearlyTotal,
           })
           averageFormulaUpdates.set(`R${rowNumber}`, {
-            formula: `Q${rowNumber}/${selectedMonth}`,
-            value: yearlyTotal / selectedMonth,
+            formula: `Q${rowNumber}/12`,
+            value: yearlyTotal / 12,
           })
         })
       })

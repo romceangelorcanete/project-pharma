@@ -142,6 +142,9 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
   }));
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [editingRemarkId, setEditingRemarkId] = useState(null);
+  const [remarkDraft, setRemarkDraft] = useState("");
+  const [savingRemark, setSavingRemark] = useState(false);
   const [loadedRequestKey, setLoadedRequestKey] = useState(null);
   const [databaseLoaded, setDatabaseLoaded] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -159,7 +162,7 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
       movements
         .filter((movement) => movement.date?.startsWith(`${stockMonth}-`))
         .filter((movement) =>
-          `${movement.itemName} ${movement.party} ${movement.reference}`
+          `${movement.itemName} ${movement.party} ${movement.reference} ${movement.remarks}`
             .toLowerCase()
             .includes(search.trim().toLowerCase()),
         )
@@ -338,6 +341,38 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
     }
   }
 
+  function beginEditRemark(movement) {
+    setError("");
+    setEditingRemarkId(movement.id);
+    setRemarkDraft(movement.remarks || "");
+  }
+
+  async function saveMovementRemark(movement) {
+    if (savingRemark) return;
+    setSavingRemark(true);
+    setError("");
+    try {
+      const result = await requestJson("/api/inventory/update-movement-remarks.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ id: movement.id, remarks: remarkDraft.trim() }),
+      });
+      setMovements((current) => current.map((entry) =>
+        entry.id === movement.id ? { ...entry, remarks: result.remarks } : entry,
+      ));
+      setEditingRemarkId(null);
+      setRemarkDraft("");
+      announceInventoryDataChanged();
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setSavingRemark(false);
+    }
+  }
+
   return (
     <div className="section-page-content stock-movements-page">
       <section
@@ -499,15 +534,76 @@ export default function StockMovements({ csrfToken, stockMonth, onStockMonthChan
                     <td>{movement.quantity}</td>
                     <td>{movement.party}</td>
                     <td>{movement.reference || "—"}</td>
-                    <td>{movement.remarks || "—"}</td>
                     <td>
-                      <button
-                        className="stock-movement-reverse-button"
-                        type="button"
-                        onClick={() => reverseMovement(movement)}
-                      >
-                        Void movement
-                      </button>
+                      {editingRemarkId === movement.id ? (
+                        <div className="stock-movement-remark-editor">
+                          <input
+                            autoFocus
+                            aria-label={`Remarks for ${movement.itemName}`}
+                            value={remarkDraft}
+                            maxLength={5000}
+                            disabled={savingRemark}
+                            placeholder="Optional notes"
+                            onChange={(event) => setRemarkDraft(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                saveMovementRemark(movement);
+                              }
+                              if (event.key === "Escape") {
+                                setEditingRemarkId(null);
+                                setRemarkDraft("");
+                              }
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        movement.remarks === "Entered directly in inventory table"
+                          ? "—"
+                          : movement.remarks || "—"
+                      )}
+                    </td>
+                    <td>
+                      {editingRemarkId === movement.id ? (
+                        <div className="stock-movement-action-editor">
+                          <button
+                            className="stock-movement-save-remark-button"
+                            type="button"
+                            disabled={savingRemark}
+                            onClick={() => saveMovementRemark(movement)}
+                          >
+                            {savingRemark ? "Saving…" : "Save"}
+                          </button>
+                          <button
+                            className="stock-movement-cancel-remark-button"
+                            type="button"
+                            disabled={savingRemark}
+                            onClick={() => {
+                              setEditingRemarkId(null);
+                              setRemarkDraft("");
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            className="stock-movement-edit-remark-button"
+                            type="button"
+                            onClick={() => beginEditRemark(movement)}
+                          >
+                            Edit remarks
+                          </button>
+                          <button
+                            className="stock-movement-reverse-button"
+                            type="button"
+                            onClick={() => reverseMovement(movement)}
+                          >
+                            Void movement
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))

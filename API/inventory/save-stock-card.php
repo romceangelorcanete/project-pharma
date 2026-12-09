@@ -824,6 +824,14 @@ try {
         $id = $entry['movementId'];
         $retained[$id] = true;
         $old = $existingById[$id];
+        $isDailyConsumption = trim((string) ($old['reference'] ?? '')) === 'Daily consumption'
+            || trim((string) ($old['remarks'] ?? '')) === 'Entered directly in inventory table'
+            || trim((string) ($old['days_to_consume'] ?? '')) === '__daily_consumption_cell__';
+        $savedReference = $isDailyConsumption ? 'Daily consumption' : ($entry['reference'] ?: null);
+        $savedRemarks = $isDailyConsumption ? null : ($entry['remarks'] ?: null);
+        $savedDays = trim((string) ($old['days_to_consume'] ?? '')) === '__daily_consumption_cell__'
+            ? null
+            : ($entry['days'] ?: null);
         $update = $connection->prepare(
             'UPDATE stock_movements SET lot_id = :lot_id, movement_type = :movement_type, movement_date = :movement_date,
                 quantity = :quantity, counterparty = :counterparty, reference = :reference,
@@ -832,8 +840,8 @@ try {
         );
         $update->execute([
             'lot_id' => $entry['lotId'], 'movement_type' => $entry['type'], 'movement_date' => $entry['date'], 'quantity' => $entry['quantity'],
-            'counterparty' => $entry['counterparty'] ?: null, 'reference' => $entry['reference'] ?: null,
-            'remarks' => $entry['remarks'] ?: null, 'days_to_consume' => $entry['days'] ?: null, 'movement_id' => $id,
+            'counterparty' => $entry['counterparty'] ?: null, 'reference' => $savedReference,
+            'remarks' => $savedRemarks, 'days_to_consume' => $savedDays, 'movement_id' => $id,
         ]);
         $audit->execute([
             'user_id' => $user['id'], 'action' => 'stock_card.movement_updated',

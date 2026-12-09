@@ -32,20 +32,39 @@ try {
         api_json(404, ['error' => 'The item was not found in this section.']);
     }
 
-    // Annual consumption import rows are stored without an item foreign key
-    // so report-only rows can be imported. Remove only this item's rows in
-    // its own section when its inventory item is permanently deleted.
-    $deleteConsumptionRows = $connection->prepare(
-        'DELETE FROM monthly_consumption_import_rows
-         WHERE section_name = :section_name
-           AND LOWER(TRIM(item_name)) = LOWER(TRIM(:item_name))
-           AND (stock_no = :stock_no OR stock_no = \'\')'
+    // Annual import rows have no item foreign key. Prefer the workbook's
+    // stock number, but clear all same-name rows if this is the last active
+    // item with that name in this section (older imports can carry stale IDs).
+    $sameNameItemQuery = $connection->prepare(
+        'SELECT COUNT(*)
+         FROM items i
+         JOIN stock_types s ON s.stock_type_id = i.stock_type_id
+         WHERE i.is_active = 1 AND i.item_id <> :item_id
+           AND s.name = :section_name
+           AND LOWER(TRIM(i.item_name)) = LOWER(TRIM(:item_name))'
     );
-    $deleteConsumptionRows->execute([
+    $sameNameItemQuery->execute([
+        'item_id' => $itemId,
         'section_name' => $item['section'],
         'item_name' => $item['item_name'],
-        'stock_no' => (string) $item['stock_no'],
     ]);
+    $hasAnotherSameNameItem = (int) $sameNameItemQuery->fetchColumn() > 0;
+    $deleteConsumptionSql =
+        'DELETE FROM monthly_consumption_import_rows
+         WHERE section_name = :section_name
+           AND LOWER(TRIM(item_name)) = LOWER(TRIM(:item_name))';
+    if ($hasAnotherSameNameItem) {
+        $deleteConsumptionSql .= ' AND (stock_no = :stock_no OR stock_no = \'\')';
+    }
+    $deleteConsumptionRows = $connection->prepare($deleteConsumptionSql);
+    $deleteConsumptionParams = [
+        'section_name' => $item['section'],
+        'item_name' => $item['item_name'],
+    ];
+    if ($hasAnotherSameNameItem) {
+        $deleteConsumptionParams['stock_no'] = (string) $item['stock_no'];
+    }
+    $deleteConsumptionRows->execute($deleteConsumptionParams);
     $deletedConsumptionRows = $deleteConsumptionRows->rowCount();
 
     $lotQuery = $connection->prepare(

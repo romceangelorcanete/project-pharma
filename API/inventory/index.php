@@ -311,16 +311,25 @@ if (in_array($sectionKey, ['regular', 'donation', 'mhmap'], true)) {
             foreach ($periodRows as $historyMovement) {
                 $historyIn = in_array($historyMovement['movement_type'], ['in', 'adjustment_in'], true);
                 $historyOut = in_array($historyMovement['movement_type'], ['out', 'adjustment_out'], true);
+                $historyReference = (string) ($historyMovement['reference'] ?? '');
+                $historyRemarks = (string) ($historyMovement['remarks'] ?? '');
+                $historyDays = (string) ($historyMovement['days_to_consume'] ?? '');
+                if ($historyOut && (
+                    trim($historyReference) === 'Daily consumption'
+                    || trim($historyRemarks) === 'Entered directly in inventory table'
+                )) $historyReference = '';
+                if (trim($historyRemarks) === 'Entered directly in inventory table') $historyRemarks = '';
+                if (trim($historyDays) === '__daily_consumption_cell__') $historyDays = '';
                 $historyEntries[] = [
                     'movementId' => (int) $historyMovement['movement_id'],
                     'date' => $historyMovement['movement_date'],
                     'receipt' => $historyIn ? (float) $historyMovement['quantity'] : 0,
                     'issue' => $historyOut ? (float) $historyMovement['quantity'] : 0,
-                    'reference' => $historyMovement['reference'] ?? '',
-                    'remarks' => $historyMovement['remarks'] ?? '',
+                    'reference' => $historyReference,
+                    'remarks' => $historyRemarks,
                     'party' => $historyMovement['counterparty'] ?? '',
                     'office' => $historyOut ? ($historyMovement['counterparty'] ?? '') : '',
-                    'days' => $historyMovement['days_to_consume'] ?? '',
+                    'days' => $historyDays,
                 ];
                 $historyBalance += $historyIn
                     ? (float) $historyMovement['quantity']
@@ -596,8 +605,15 @@ foreach ($items as $item) {
                 $historyReference = (string) ($historyMovement['reference'] ?? '');
                 if ($historyOut && (
                     trim($historyReference) === 'Daily consumption'
+                    || trim((string) ($historyMovement['days_to_consume'] ?? '')) === '__daily_consumption_cell__'
                     || trim((string) ($historyMovement['remarks'] ?? '')) === 'Entered directly in inventory table'
                 )) $historyReference = '';
+                $historyRemarks = trim((string) ($historyMovement['remarks'] ?? '')) === 'Entered directly in inventory table'
+                    ? ''
+                    : ($historyMovement['remarks'] ?? '');
+                $historyDays = trim((string) ($historyMovement['days_to_consume'] ?? '')) === '__daily_consumption_cell__'
+                    ? ''
+                    : ($historyMovement['days_to_consume'] ?? '');
                 $rollingHistoryBalance += ($historyIn ? $historyQuantity : 0) - ($historyOut ? $historyQuantity : 0);
                 $historyEntries[] = [
                     'movementId' => (int) $historyMovement['movement_id'],
@@ -605,10 +621,10 @@ foreach ($items as $item) {
                     'receipt' => $historyIn ? $historyQuantity : 0,
                     'issue' => $historyOut ? $historyQuantity : 0,
                     'reference' => $historyReference,
-                    'remarks' => $historyMovement['remarks'] ?? '',
+                    'remarks' => $historyRemarks,
                     'party' => $historyMovement['counterparty'] ?? '',
                     'office' => $historyOut ? ($historyMovement['counterparty'] ?? '') : '',
-                    'days' => $historyMovement['days_to_consume'] ?? '',
+                    'days' => $historyDays,
                 ];
             }
             $stockCardHistory[] = [
@@ -628,10 +644,16 @@ foreach ($items as $item) {
         $isOut = in_array($type, ['out', 'adjustment_out'], true);
         $party = trim((string) ($movement['counterparty'] ?? ''));
         $reference = (string) ($movement['reference'] ?? '');
+        $daysToConsume = (string) ($movement['days_to_consume'] ?? '');
         if ($isOut && (
             trim($reference) === 'Daily consumption'
+            || trim($daysToConsume) === '__daily_consumption_cell__'
             || trim((string) ($movement['remarks'] ?? '')) === 'Entered directly in inventory table'
         )) $reference = '';
+        if (trim($daysToConsume) === '__daily_consumption_cell__') $daysToConsume = '';
+        $movementRemarks = trim((string) ($movement['remarks'] ?? '')) === 'Entered directly in inventory table'
+            ? ''
+            : ($movement['remarks'] ?? '');
         if ($isIn && $party === '' && trim($reference) !== '') {
             // Legacy Stock Card receipts put the supplier in Reference.
             $party = $reference;
@@ -664,11 +686,11 @@ foreach ($items as $item) {
             'receipt' => $isIn ? $quantity : 0,
             'issue' => $isOut ? $quantity : 0,
             'reference' => $reference,
-            'remarks' => $movement['remarks'] ?? '',
+            'remarks' => $movementRemarks,
             'party' => $party,
             'office' => $isOut ? ($movement['counterparty'] ?? '') : '',
-            'daysToConsume' => $movement['days_to_consume'] ?? '',
-            'days' => $movement['days_to_consume'] ?? '',
+            'daysToConsume' => $daysToConsume,
+            'days' => $daysToConsume,
         ];
     }
 

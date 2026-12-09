@@ -61,9 +61,15 @@ if ($method === 'GET') {
                 'itemName' => $row['item_name'],
                 'lot' => $row['lot_number'],
                 'party' => $party,
-                'reference' => $reference,
-                'remarks' => $row['remarks'] ?? '',
-                'daysToConsume' => $row['days_to_consume'] ?? '',
+                'reference' => $type === 'out' && trim($reference) === 'Daily consumption'
+                    ? ''
+                    : $reference,
+                'remarks' => trim((string) ($row['remarks'] ?? '')) === 'Entered directly in inventory table'
+                    ? ''
+                    : ($row['remarks'] ?? ''),
+                'daysToConsume' => trim((string) ($row['days_to_consume'] ?? '')) === '__daily_consumption_cell__'
+                    ? ''
+                    : ($row['days_to_consume'] ?? ''),
                 'recordedBy' => $row['username'],
                 'createdAt' => $row['created_at'],
             ];

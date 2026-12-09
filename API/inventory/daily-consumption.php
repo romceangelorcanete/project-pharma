@@ -9,6 +9,7 @@ $user = api_require_roles(['admin', 'pharmacist']);
 api_require_csrf();
 $body = api_json_body();
 $sections = ['regular' => 'Regular', 'donation' => 'Donation', 'mhmap' => 'MHMAP'];
+$legacyDailyConsumptionMarker = '__daily_consumption_cell__';
 $sectionKey = strtolower(trim(is_string($body['section'] ?? null) ? $body['section'] : ''));
 $itemId = filter_var($body['itemId'] ?? null, FILTER_VALIDATE_INT);
 $month = trim(is_string($body['month'] ?? null) ? $body['month'] : '');
@@ -98,7 +99,7 @@ try {
 
     $existingQuery = $connection->prepare(
         'SELECT m.movement_id, m.lot_id, m.quantity, m.reference, m.counterparty,
-                m.remarks, m.reverses_movement_id,
+                m.remarks, m.days_to_consume, m.reverses_movement_id,
                 EXISTS(SELECT 1 FROM stock_movements reversal
                        WHERE reversal.reverses_movement_id = m.movement_id) AS has_reversal
          FROM stock_movements m
@@ -111,10 +112,12 @@ try {
     $existing = $existingQuery->fetchAll(PDO::FETCH_ASSOC);
     $dailyMovements = array_values(array_filter($existing, static fn(array $movement): bool =>
         trim((string) ($movement['reference'] ?? '')) === 'Daily consumption'
+        || trim((string) ($movement['days_to_consume'] ?? '')) === $legacyDailyConsumptionMarker
         || trim((string) ($movement['remarks'] ?? '')) === 'Entered directly in inventory table'
     ));
     $otherMovements = array_values(array_filter($existing, static fn(array $movement): bool =>
         trim((string) ($movement['reference'] ?? '')) !== 'Daily consumption'
+        && trim((string) ($movement['days_to_consume'] ?? '')) !== $legacyDailyConsumptionMarker
         && trim((string) ($movement['remarks'] ?? '')) !== 'Entered directly in inventory table'
     ));
     foreach ($dailyMovements as $movement) {
@@ -160,8 +163,9 @@ try {
          VALUES (:user_id, :action, \'stock_movement\', :entity_id, :before_data, :after_data)'
     );
     $updateMovement = $connection->prepare(
-        'UPDATE stock_movements SET quantity = :quantity, reference = NULL,
-             remarks = \'Entered directly in inventory table\'
+        'UPDATE stock_movements SET quantity = :quantity, reference = \'Daily consumption\',
+             remarks = NULL,
+             days_to_consume = CASE WHEN days_to_consume = :legacy_marker THEN NULL ELSE days_to_consume END
          WHERE movement_id = :movement_id'
     );
     $voidMovement = $connection->prepare(
@@ -173,9 +177,10 @@ try {
     foreach ($dailyMovements as $movement) $dailyByLot[(int) $movement['lot_id']][] = $movement;
     $insertMovement = $connection->prepare(
         'INSERT INTO stock_movements
-           (lot_id, movement_type, movement_date, quantity, counterparty, reference, remarks, recorded_by)
-         VALUES (:lot_id, \'out\', :movement_date, :quantity, NULL, NULL,
-                 \'Entered directly in inventory table\', :recorded_by)'
+           (lot_id, movement_type, movement_date, quantity, counterparty, reference,
+            remarks, recorded_by)
+         VALUES (:lot_id, \'out\', :movement_date, :quantity, NULL, \'Daily consumption\',
+                 NULL, :recorded_by)'
     );
     $allAffectedLotIds = array_unique(array_merge(array_keys($dailyByLot), array_keys($targetByLot)));
     foreach ($allAffectedLotIds as $lotIdValue) {
@@ -186,7 +191,10 @@ try {
         $keptQuantity = min($target, (float) ($availableBeforeDailyByLot[$lotId] ?? 0.0));
         if ($keeper && $keptQuantity > 0.0005) {
             $oldQuantity = (float) $keeper['quantity'];
-            $updateMovement->execute(['quantity' => $keptQuantity, 'movement_id' => (int) $keeper['movement_id']]);
+            $updateMovement->execute([
+                'quantity' => $keptQuantity, 'legacy_marker' => $legacyDailyConsumptionMarker,
+                'movement_id' => (int) $keeper['movement_id'],
+            ]);
             $audit->execute([
                 'user_id' => $user['id'], 'action' => 'daily_consumption.updated',
                 'entity_id' => (int) $keeper['movement_id'],
