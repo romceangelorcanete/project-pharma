@@ -593,13 +593,18 @@ foreach ($items as $item) {
                 $historyIn = in_array($historyMovement['movement_type'], ['in', 'adjustment_in'], true);
                 $historyOut = in_array($historyMovement['movement_type'], ['out', 'adjustment_out'], true);
                 $historyQuantity = (float) $historyMovement['quantity'];
+                $historyReference = (string) ($historyMovement['reference'] ?? '');
+                if ($historyOut && (
+                    trim($historyReference) === 'Daily consumption'
+                    || trim((string) ($historyMovement['remarks'] ?? '')) === 'Entered directly in inventory table'
+                )) $historyReference = '';
                 $rollingHistoryBalance += ($historyIn ? $historyQuantity : 0) - ($historyOut ? $historyQuantity : 0);
                 $historyEntries[] = [
                     'movementId' => (int) $historyMovement['movement_id'],
                     'date' => $historyMovement['movement_date'],
                     'receipt' => $historyIn ? $historyQuantity : 0,
                     'issue' => $historyOut ? $historyQuantity : 0,
-                    'reference' => $historyMovement['reference'] ?? '',
+                    'reference' => $historyReference,
                     'remarks' => $historyMovement['remarks'] ?? '',
                     'party' => $historyMovement['counterparty'] ?? '',
                     'office' => $historyOut ? ($historyMovement['counterparty'] ?? '') : '',
@@ -623,6 +628,10 @@ foreach ($items as $item) {
         $isOut = in_array($type, ['out', 'adjustment_out'], true);
         $party = trim((string) ($movement['counterparty'] ?? ''));
         $reference = (string) ($movement['reference'] ?? '');
+        if ($isOut && (
+            trim($reference) === 'Daily consumption'
+            || trim((string) ($movement['remarks'] ?? '')) === 'Entered directly in inventory table'
+        )) $reference = '';
         if ($isIn && $party === '' && trim($reference) !== '') {
             // Legacy Stock Card receipts put the supplier in Reference.
             $party = $reference;

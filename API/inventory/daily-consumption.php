@@ -109,14 +109,50 @@ try {
     );
     $existingQuery->execute(['item_id' => $itemId, 'movement_date' => $date]);
     $existing = $existingQuery->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($existing as $movement) {
+    $dailyMovements = array_values(array_filter($existing, static fn(array $movement): bool =>
+        trim((string) ($movement['reference'] ?? '')) === 'Daily consumption'
+        || trim((string) ($movement['remarks'] ?? '')) === 'Entered directly in inventory table'
+    ));
+    $otherMovements = array_values(array_filter($existing, static fn(array $movement): bool =>
+        trim((string) ($movement['reference'] ?? '')) !== 'Daily consumption'
+        && trim((string) ($movement['remarks'] ?? '')) !== 'Entered directly in inventory table'
+    ));
+    foreach ($dailyMovements as $movement) {
         if ($movement['reverses_movement_id'] !== null || (int) $movement['has_reversal'] === 1) {
             $connection->rollBack();
             api_json(409, ['error' => 'This day has a reversed stock movement. Edit it in Stock Movements first.']);
         }
     }
-    $currentQuantity = array_sum(array_map(static fn(array $row): float => (float) $row['quantity'], $existing));
-    $deltaToAdd = $quantity - $currentQuantity;
+    $otherQuantity = array_sum(array_map(static fn(array $row): float => (float) $row['quantity'], $otherMovements));
+    if ($quantity + 0.0005 < $otherQuantity) {
+        $connection->rollBack();
+        api_json(409, ['error' => 'The requested daily total cannot be less than other stock-outs already recorded for this date.']);
+    }
+    $targetDailyQuantity = max(0.0, round($quantity - $otherQuantity, 3));
+    $dailyQuantityByLot = [];
+    foreach ($dailyMovements as $movement) {
+        $lotId = (int) $movement['lot_id'];
+        $dailyQuantityByLot[$lotId] = ($dailyQuantityByLot[$lotId] ?? 0.0) + (float) $movement['quantity'];
+    }
+    $availableBeforeDailyByLot = $availableByLot;
+    foreach ($dailyQuantityByLot as $lotId => $oldQuantity) {
+        $availableBeforeDailyByLot[$lotId] = ($availableBeforeDailyByLot[$lotId] ?? 0.0) + $oldQuantity;
+    }
+    $remainingToAllocate = $targetDailyQuantity;
+    $targetByLot = [];
+    foreach ($lots as $lot) {
+        if ($remainingToAllocate <= 0.0005) break;
+        $lotId = (int) $lot['lot_id'];
+        $available = max(0.0, (float) ($availableBeforeDailyByLot[$lotId] ?? 0.0));
+        if ($available <= 0.0005) continue;
+        $allocated = min($available, $remainingToAllocate);
+        $targetByLot[$lotId] = round($allocated, 3);
+        $remainingToAllocate = round($remainingToAllocate - $allocated, 3);
+    }
+    if ($remainingToAllocate > 0.0005) {
+        $connection->rollBack();
+        api_json(409, ['error' => 'Not enough stock to save that daily consumption.']);
+    }
     $balanceDeltas = [];
 
     $audit = $connection->prepare(
@@ -124,55 +160,53 @@ try {
          VALUES (:user_id, :action, \'stock_movement\', :entity_id, :before_data, :after_data)'
     );
     $updateMovement = $connection->prepare(
-        'UPDATE stock_movements SET quantity = :quantity WHERE movement_id = :movement_id'
+        'UPDATE stock_movements SET quantity = :quantity, reference = NULL,
+             remarks = \'Entered directly in inventory table\'
+         WHERE movement_id = :movement_id'
     );
     $voidMovement = $connection->prepare(
         'UPDATE stock_movements SET voided_at = NOW(), voided_by = :user_id,
              void_reason = :reason WHERE movement_id = :movement_id AND voided_at IS NULL'
     );
 
-    if ($deltaToAdd < -0.0005) {
-        $remainingToRemove = -$deltaToAdd;
-        foreach (array_reverse($existing) as $movement) {
-            if ($remainingToRemove <= 0.0005) break;
-            $oldQuantity = (float) $movement['quantity'];
-            $removed = min($oldQuantity, $remainingToRemove);
-            $newQuantity = round($oldQuantity - $removed, 3);
-            if ($newQuantity <= 0.0005) {
-                $voidMovement->execute([
-                    'user_id' => $user['id'],
-                    'reason' => 'Cleared or reduced in daily consumption cell',
-                    'movement_id' => (int) $movement['movement_id'],
-                ]);
-            } else {
-                $updateMovement->execute(['quantity' => $newQuantity, 'movement_id' => (int) $movement['movement_id']]);
-            }
-            $lotId = (int) $movement['lot_id'];
-            $balanceDeltas[$lotId] = ($balanceDeltas[$lotId] ?? 0.0) + $removed;
-            $remainingToRemove -= $removed;
+    $dailyByLot = [];
+    foreach ($dailyMovements as $movement) $dailyByLot[(int) $movement['lot_id']][] = $movement;
+    $insertMovement = $connection->prepare(
+        'INSERT INTO stock_movements
+           (lot_id, movement_type, movement_date, quantity, counterparty, reference, remarks, recorded_by)
+         VALUES (:lot_id, \'out\', :movement_date, :quantity, NULL, NULL,
+                 \'Entered directly in inventory table\', :recorded_by)'
+    );
+    $allAffectedLotIds = array_unique(array_merge(array_keys($dailyByLot), array_keys($targetByLot)));
+    foreach ($allAffectedLotIds as $lotIdValue) {
+        $lotId = (int) $lotIdValue;
+        $oldRows = $dailyByLot[$lotId] ?? [];
+        $target = (float) ($targetByLot[$lotId] ?? 0.0);
+        $keeper = array_shift($oldRows);
+        $keptQuantity = min($target, (float) ($availableBeforeDailyByLot[$lotId] ?? 0.0));
+        if ($keeper && $keptQuantity > 0.0005) {
+            $oldQuantity = (float) $keeper['quantity'];
+            $updateMovement->execute(['quantity' => $keptQuantity, 'movement_id' => (int) $keeper['movement_id']]);
             $audit->execute([
                 'user_id' => $user['id'], 'action' => 'daily_consumption.updated',
-                'entity_id' => (int) $movement['movement_id'],
+                'entity_id' => (int) $keeper['movement_id'],
                 'before_data' => json_encode(['quantity' => $oldQuantity, 'date' => $date], JSON_THROW_ON_ERROR),
-                'after_data' => json_encode(['quantity' => $newQuantity, 'date' => $date, 'voided' => $newQuantity <= 0.0005], JSON_THROW_ON_ERROR),
+                'after_data' => json_encode(['quantity' => $keptQuantity, 'date' => $date], JSON_THROW_ON_ERROR),
             ]);
-        }
-    } elseif ($deltaToAdd > 0.0005) {
-        $remainingToAdd = $deltaToAdd;
-        $insertMovement = $connection->prepare(
-            'INSERT INTO stock_movements
-               (lot_id, movement_type, movement_date, quantity, counterparty, reference, remarks, recorded_by)
-             VALUES (:lot_id, \'out\', :movement_date, :quantity, NULL, \'Daily consumption\',
-                     \'Entered directly in inventory table\', :recorded_by)'
-        );
-        foreach ($lots as $lot) {
-            if ($remainingToAdd <= 0.0005) break;
-            $lotId = (int) $lot['lot_id'];
-            $available = max(0.0, (float) ($availableByLot[$lotId] ?? 0.0));
-            if ($available <= 0.0005) continue;
-            $allocated = min($available, $remainingToAdd);
+        } elseif ($keeper) {
+            $voidMovement->execute([
+                'user_id' => $user['id'], 'reason' => 'Cleared or consolidated in daily consumption cell',
+                'movement_id' => (int) $keeper['movement_id'],
+            ]);
+            $audit->execute([
+                'user_id' => $user['id'], 'action' => 'daily_consumption.updated',
+                'entity_id' => (int) $keeper['movement_id'],
+                'before_data' => json_encode(['quantity' => (float) $keeper['quantity'], 'date' => $date], JSON_THROW_ON_ERROR),
+                'after_data' => json_encode(['quantity' => 0, 'date' => $date, 'voided' => true], JSON_THROW_ON_ERROR),
+            ]);
+        } elseif ($target > 0.0005) {
             $insertMovement->execute([
-                'lot_id' => $lotId, 'movement_date' => $date, 'quantity' => $allocated,
+                'lot_id' => $lotId, 'movement_date' => $date, 'quantity' => $target,
                 'recorded_by' => $user['id'],
             ]);
             $movementId = (int) $connection->lastInsertId();
@@ -180,16 +214,27 @@ try {
                 'user_id' => $user['id'], 'action' => 'daily_consumption.created',
                 'entity_id' => $movementId, 'before_data' => null,
                 'after_data' => json_encode([
-                    'itemId' => $itemId, 'lotId' => $lotId, 'date' => $date, 'quantity' => $allocated,
+                    'itemId' => $itemId, 'lotId' => $lotId, 'date' => $date, 'quantity' => $target,
                 ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ]);
-            $balanceDeltas[$lotId] = ($balanceDeltas[$lotId] ?? 0.0) - $allocated;
-            $remainingToAdd -= $allocated;
         }
-        if ($remainingToAdd > 0.0005) {
-            $connection->rollBack();
-            api_json(409, ['error' => 'Not enough stock to save that daily consumption.']);
+
+        foreach ($oldRows as $duplicate) {
+            $voidMovement->execute([
+                'user_id' => $user['id'], 'reason' => 'Consolidated in daily consumption cell',
+                'movement_id' => (int) $duplicate['movement_id'],
+            ]);
+            $audit->execute([
+                'user_id' => $user['id'], 'action' => 'daily_consumption.consolidated',
+                'entity_id' => (int) $duplicate['movement_id'],
+                'before_data' => json_encode(['quantity' => (float) $duplicate['quantity'], 'date' => $date], JSON_THROW_ON_ERROR),
+                'after_data' => json_encode(['voided' => true, 'date' => $date], JSON_THROW_ON_ERROR),
+            ]);
         }
+
+        $oldTotal = (float) ($dailyQuantityByLot[$lotId] ?? 0.0);
+        $newTotal = $target;
+        $balanceDeltas[$lotId] = $oldTotal - $newTotal;
     }
 
     foreach ($balanceDeltas as $lotId => $balanceDelta) {

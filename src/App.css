@@ -587,7 +587,7 @@
 .ledger-table .ledger-delivery { width: 125px; min-width: 125px; white-space: pre-line; }
 .ledger-table .ledger-qty { width: 120px; min-width: 120px; }
 .ledger-table .ledger-day { width: 42px; min-width: 42px; padding: 5px 3px; }
-.ledger-day-input { box-sizing: border-box; width: 100%; min-width: 34px; height: 28px; padding: 2px 1px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #173d2b; font: inherit; font-variant-numeric: tabular-nums; text-align: center; }
+.ledger-day-input { box-sizing: border-box; display: block; width: 100%; min-width: 36px; height: 28px; padding: 2px 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #173d2b; font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }
 .ledger-day-input:hover { border-color: #d4e3d8; background: #f8fcf9; }
 .ledger-day-input:focus { border-color: #34825b; outline: 2px solid rgb(52 130 91 / 12%); background: #fff; }
 .ledger-day-input:disabled { opacity: .65; }

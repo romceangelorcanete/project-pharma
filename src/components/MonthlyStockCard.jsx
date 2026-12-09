@@ -252,8 +252,13 @@ function DailyConsumptionCell({ item, day, value, onSave }) {
       return;
     }
     if (saving) return;
-    const normalized = draft.trim() === "" ? 0 : Number(draft);
-    if (!Number.isFinite(normalized) || normalized < 0) {
+    const text = draft.trim();
+    const normalized = text === "" ? 0 : Number(text);
+    if (
+      (text !== "" && !/^\d+(\.\d{1,3})?$/.test(text)) ||
+      !Number.isFinite(normalized) ||
+      normalized < 0
+    ) {
       setDraft(displayValue);
       return;
     }
@@ -275,10 +280,9 @@ function DailyConsumptionCell({ item, day, value, onSave }) {
   return (
     <input
       className="ledger-day-input"
-      type="number"
-      min="0"
-      step="any"
+      type="text"
       inputMode="decimal"
+      autoComplete="off"
       aria-label={`${item.name} consumption on day ${day}`}
       title="Type consumption and press Enter or click outside to save. Clear the cell to reverse the stock out."
       value={draft}
