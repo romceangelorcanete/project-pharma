@@ -35,7 +35,7 @@ const pesoFormatter = new Intl.NumberFormat("en-PH", {
   maximumFractionDigits: 2,
 });
 
-function MonthlyConsumptionSection({ section, search, year }) {
+function MonthlyConsumptionSection({ section, search, year, monthNumber }) {
   const visibleRows = section.rows.filter((item) =>
     item.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
@@ -89,9 +89,7 @@ function MonthlyConsumptionSection({ section, search, year }) {
                 (total, value) => total + value,
                 0,
               );
-              const averageConsumption = Math.round(
-                totalConsumption / 12,
-              );
+              const averageConsumption = Math.round(totalConsumption / monthNumber);
               return (
                 <tr key={`${item.itemId ?? item.id ?? item.no}-${item.lotId ?? item.name}`}>
                   <td>{item.no}</td>
@@ -300,6 +298,7 @@ export default function MonthlyConsumption({
               section={section}
               search={search}
               year={year}
+              monthNumber={monthNumber}
             />
           )) : (
             <p className="monthly-consumption-empty" role="status">

@@ -930,6 +930,7 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
             : Number(item.monthly) || 0
           const hasYearData = Number(stockMonth.slice(0, 4)) === consumptionYear
           const yearlyTotal = hasYearData ? total : 0
+          const selectedMonth = Number(stockMonth.split('-')[1])
           averageFormulaUpdates.set(`P${rowNumber}`, {
             formula: `SUM(B${rowNumber}:N${rowNumber})*O${rowNumber}`,
             value: (Number(String(item.annualDpri ?? item.dpri ?? '').replace(/[^\d.-]/g, '')) || 0) * yearlyTotal,
@@ -939,8 +940,8 @@ export async function createEstockWorkbook({ regularRows = [], donationRows = []
             value: yearlyTotal,
           })
           averageFormulaUpdates.set(`R${rowNumber}`, {
-            formula: `Q${rowNumber}/12`,
-            value: yearlyTotal / 12,
+            formula: `Q${rowNumber}/${selectedMonth}`,
+            value: yearlyTotal / selectedMonth,
           })
         })
       })

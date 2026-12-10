@@ -332,10 +332,14 @@ try {
             if (count($lotRows) > 100) throw new InvalidArgumentException("Masyadong maraming lot ang {$name}.");
             if (!$lotRows) $lotRows = [['lotNumber' => '', 'expiryDate' => '']];
             $lotIds = [];
-            foreach ($lotRows as $lotRow) {
+            foreach ($lotRows as $lotIndex => $lotRow) {
                 if (!is_array($lotRow)) throw new InvalidArgumentException("May invalid na lot row para sa {$name}.");
                 $lotNumber = trim(is_string($lotRow['lotNumber'] ?? null) ? $lotRow['lotNumber'] : '');
                 $expiryDate = trim(is_string($lotRow['expiryDate'] ?? null) ? $lotRow['expiryDate'] : '');
+                $lotBeginning = $lotRow['beginningBalance'] ?? ($lotIndex === 0 ? ($row['beginningBalance'] ?? 0) : 0);
+                if (!is_numeric($lotBeginning) || !is_finite((float) $lotBeginning) || (float) $lotBeginning < 0) {
+                    throw new InvalidArgumentException("May invalid na beginning balance sa lot ng {$name}.");
+                }
                 if (mb_strlen($lotNumber) > 100 || ($expiryDate !== '' && (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $expiryDate)
                     || !checkdate((int) substr($expiryDate, 5, 2), (int) substr($expiryDate, 8, 2), (int) substr($expiryDate, 0, 4))))) {
                     throw new InvalidArgumentException("May invalid na lot/expiry date para sa {$name}.");
@@ -373,10 +377,11 @@ try {
             $deletePeriodBalances->execute(['item_id' => $itemId, 'year' => $year, 'month' => $month]);
 
             $beginning = (float) ($row['beginningBalance'] ?? 0);
-            foreach ($lotIds as $lotId) {
+            foreach ($lotIds as $lotIndex => $lotId) {
+                $lotBeginning = (float) ($lotRows[$lotIndex]['beginningBalance'] ?? ($lotIndex === 0 ? $beginning : 0));
                 $saveBalance->execute([
                     'lot_id' => $lotId, 'year' => $year, 'month' => $month,
-                    'beginning_balance' => $lotId === $lotIds[0] ? $beginning : 0,
+                    'beginning_balance' => $lotBeginning,
                     'recorded_by' => $user['id'],
                 ]);
             }

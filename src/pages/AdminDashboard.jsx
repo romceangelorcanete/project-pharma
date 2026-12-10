@@ -305,7 +305,6 @@ export default function AdminDashboard({
 }) {
   const isAdminUser = (user?.roles || []).includes("admin");
   const accountRoleTitle = isAdminUser ? "Administrator" : "Pharmacist";
-  const [stockMenuOpen, setStockMenuOpen] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(getInitialSidebarOpen);
   const sidebarIdleTimer = useRef(null);
   const [activeSection, setActiveSection] = useState(() => {
@@ -317,17 +316,6 @@ export default function AdminDashboard({
     if (savedSection === "stock-cards" && !getSavedStockCard()) return "overview";
     return savedSection;
   });
-  const [reportsMenuOpen, setReportsMenuOpen] = useState(() =>
-    [
-      "monthly-consumption",
-      "inventory",
-      "rpci-regular",
-      "rpci-donation",
-    ].includes(activeSection),
-  );
-  const [settingsMenuOpen, setSettingsMenuOpen] = useState(() =>
-    ["account-settings", "user-management", "regular-options"].includes(activeSection),
-  );
   const [selectedStockCard, setSelectedStockCard] = useState(getSavedStockCard);
   const [stockCardReturnSection, setStockCardReturnSection] = useState(
     getSavedStockCardReturnSection,
@@ -371,6 +359,7 @@ export default function AdminDashboard({
   const [overviewMhmapRows, setOverviewMhmapRows] = useInventoryRows("mhmap", stockMonth);
   const [overviewLoadedMonth, setOverviewLoadedMonth] = useState(null);
   const [overviewMovements, setOverviewMovements] = useState([]);
+  const [overviewYearlyMovements, setOverviewYearlyMovements] = useState([]);
   const [databaseStatus, setDatabaseStatus] = useState("checking");
   const [teamUsers, setTeamUsers] = useState(null);
   const [showExpiringSoon, setShowExpiringSoon] = useState(false);
@@ -426,6 +415,15 @@ export default function AdminDashboard({
     let active = true;
     const sections = ["regular", "donation", "mhmap"];
     const refreshOverview = () => {
+      if (activeSection === "overview") {
+        requestJson("/api/inventory/yearly-movements.php")
+          .then((result) => {
+            if (active) setOverviewYearlyMovements(result.rows || []);
+          })
+          .catch(() => {
+            if (active) setOverviewYearlyMovements([]);
+          });
+      }
       Promise.all(sections.map((section) => requestJson(
           `/api/inventory/index.php?section=${section}&month=${encodeURIComponent(stockMonth)}`,
         )))
@@ -500,6 +498,36 @@ export default function AdminDashboard({
   }, [isAdminUser]);
   const currentMonthMovements = overviewMovements.filter((movement) =>
     movement.date?.startsWith(`${stockMonth}-`),
+  );
+  const yearlyMovementEndYear = Math.max(
+    2026,
+    stockYear,
+    ...overviewYearlyMovements.map((movement) => Number(movement.year) || 0),
+  );
+  const yearlyMovementChartData = Array.from(
+    { length: yearlyMovementEndYear - 2026 + 1 },
+    (_, index) => {
+      const year = 2026 + index;
+      const savedYear = overviewYearlyMovements.find(
+        (movement) => Number(movement.year) === year,
+      );
+      return {
+        year,
+        unitsMoved: Number(savedYear?.unitsMoved) || 0,
+      };
+    },
+  );
+  const yearlyMovementScale = Math.max(
+    1,
+    ...yearlyMovementChartData.map((row) => row.unitsMoved),
+  );
+  const yearlyMovementX = (index) => yearlyMovementChartData.length === 1
+    ? 403
+    : 58 + (index * 690) / (yearlyMovementChartData.length - 1);
+  const yearlyMovementY = (value) => 218 - (value / yearlyMovementScale) * 190;
+  const yearlyUnitsMovedTotal = yearlyMovementChartData.reduce(
+    (sum, row) => sum + row.unitsMoved,
+    0,
   );
   const activeTeamUsers = (teamUsers || []).filter((teamUser) => teamUser.isActive);
   const adminCount = activeTeamUsers.filter((teamUser) => teamUser.role === "admin").length;
@@ -756,66 +784,112 @@ export default function AdminDashboard({
             <SidebarIcon name="overview" />
             <span className="sidebar-label">Overview</span>
           </button>
-          <div className={`sidebar-group ${stockMenuOpen ? "is-open" : ""}`}>
-            <button
-              className="sidebar-link sidebar-parent"
-              type="button"
-              title="E-STOCK"
-              aria-label="Toggle E-STOCK submenu"
-              aria-expanded={stockMenuOpen}
-              onClick={() => setStockMenuOpen((open) => !open)}
-            >
-              <SidebarIcon name="estock" />
-              <span className="sidebar-label">E-STOCK</span>
-              <svg
-                className="sidebar-chevron"
-                viewBox="0 0 20 20"
-                aria-hidden="true"
-              >
-                <path d="m5.5 7.5 4.5 4.5 4.5-4.5" />
-              </svg>
-            </button>
-            {stockMenuOpen && (
-              <div className="sidebar-submenu">
-                <button
-                  className={`sidebar-sublink ${activeSection === "regular" ? "active" : ""}`}
-                  title="Regular"
-                  type="button"
-                  onClick={() => navigateToSection("regular")}
-                >
-                  <span className="sidebar-submenu-icon">R</span>
-                  <span className="sidebar-sublink-label">Regular</span>
-                </button>
-                <button
-                  className={`sidebar-sublink ${activeSection === "donation" ? "active" : ""}`}
-                  title="Donation"
-                  type="button"
-                  onClick={() => navigateToSection("donation")}
-                >
-                  <span className="sidebar-submenu-icon">D</span>
-                  <span className="sidebar-sublink-label">Donation</span>
-                </button>
-                <button
-                  className={`sidebar-sublink ${activeSection === "mhmap" ? "active" : ""}`}
-                  title="MHMAP"
-                  type="button"
-                  onClick={() => navigateToSection("mhmap")}
-                >
-                  <span className="sidebar-submenu-icon">M</span>
-                  <span className="sidebar-sublink-label">MHMAP</span>
-                </button>
-              </div>
-            )}
-          </div>
+          <p className="sidebar-caption sidebar-section-caption">E-STOCK</p>
+          <button
+            className={`sidebar-link ${activeSection === "regular" ? "active" : ""}`}
+            title="Regular"
+            type="button"
+            onClick={() => navigateToSection("regular")}
+          >
+            <SidebarIcon name="estock" />
+            <span className="sidebar-label">Regular</span>
+          </button>
+          <button
+            className={`sidebar-link ${activeSection === "donation" ? "active" : ""}`}
+            title="Donation"
+            type="button"
+            onClick={() => navigateToSection("donation")}
+          >
+            <SidebarIcon name="estock" />
+            <span className="sidebar-label">Donation</span>
+          </button>
+          <button
+            className={`sidebar-link ${activeSection === "mhmap" ? "active" : ""}`}
+            title="MHMAP"
+            type="button"
+            onClick={() => navigateToSection("mhmap")}
+          >
+            <SidebarIcon name="estock" />
+            <span className="sidebar-label">MHMAP</span>
+          </button>
           <button
             className={`sidebar-link ${activeSection === "stock-movements" ? "active" : ""}`}
-            title="Movements"
+            title="Stock Movements"
             type="button"
             onClick={() => navigateToSection("stock-movements")}
           >
             <SidebarIcon name="movement" />
             <span className="sidebar-label">Stock Movements</span>
           </button>
+          <p className="sidebar-caption sidebar-section-caption">REPORTS</p>
+          <button
+            className={`sidebar-link ${activeSection === "monthly-consumption" ? "active" : ""}`}
+            title="Monthly Consumption"
+            type="button"
+            onClick={() => navigateToSection("monthly-consumption")}
+          >
+            <SidebarIcon name="monthly" />
+            <span className="sidebar-label">Monthly Consumption</span>
+          </button>
+          <button
+            className={`sidebar-link ${activeSection === "inventory" ? "active" : ""}`}
+            title="Inventory"
+            type="button"
+            onClick={() => navigateToSection("inventory")}
+          >
+            <SidebarIcon name="inventory" />
+            <span className="sidebar-label">Inventory</span>
+          </button>
+          <button
+            className={`sidebar-link ${activeSection === "rpci-regular" ? "active" : ""}`}
+            title="RPCI Regular"
+            type="button"
+            onClick={() => navigateToSection("rpci-regular")}
+          >
+            <SidebarIcon name="rpci" />
+            <span className="sidebar-label">RPCI Regular</span>
+          </button>
+          <button
+            className={`sidebar-link ${activeSection === "rpci-donation" ? "active" : ""}`}
+            title="RPCI Donation"
+            type="button"
+            onClick={() => navigateToSection("rpci-donation")}
+          >
+            <SidebarIcon name="rpci" />
+            <span className="sidebar-label">RPCI Donation</span>
+          </button>
+          <p className="sidebar-caption sidebar-section-caption">SETTINGS</p>
+          <button
+            className={`sidebar-link ${activeSection === "account-settings" ? "active" : ""}`}
+            title="Account Settings"
+            type="button"
+            onClick={() => navigateToSection("account-settings")}
+          >
+            <SidebarIcon name="options" />
+            <span className="sidebar-label">Account Settings</span>
+          </button>
+          {isAdminUser && (
+            <>
+              <button
+                className={`sidebar-link ${activeSection === "user-management" ? "active" : ""}`}
+                title="User Management"
+                type="button"
+                onClick={() => navigateToSection("user-management")}
+              >
+                <SidebarIcon name="users" />
+                <span className="sidebar-label">User Management</span>
+              </button>
+              <button
+                className={`sidebar-link ${activeSection === "regular-options" ? "active" : ""}`}
+                title="Dropdown Settings"
+                type="button"
+                onClick={() => navigateToSection("regular-options")}
+              >
+                <SidebarIcon name="options" />
+                <span className="sidebar-label">Dropdown Settings</span>
+              </button>
+            </>
+          )}
           <button
             className={`sidebar-link ${activeSection === "help-center" ? "active" : ""}`}
             title="Help Center"
@@ -825,125 +899,6 @@ export default function AdminDashboard({
             <SidebarIcon name="help" />
             <span className="sidebar-label">Help Center</span>
           </button>
-          <div className={`sidebar-group ${reportsMenuOpen ? "is-open" : ""}`}>
-            <button
-              className="sidebar-link sidebar-parent"
-              type="button"
-              title="Reports"
-              aria-label="Toggle Reports submenu"
-              aria-expanded={reportsMenuOpen}
-              onClick={() => setReportsMenuOpen((open) => !open)}
-            >
-              <SidebarIcon name="reports" />
-              <span className="sidebar-label">Reports</span>
-              <svg
-                className="sidebar-chevron"
-                viewBox="0 0 20 20"
-                aria-hidden="true"
-              >
-                <path d="m5.5 7.5 4.5 4.5 4.5-4.5" />
-              </svg>
-            </button>
-            {reportsMenuOpen && (
-              <div className="sidebar-submenu">
-                <button
-                  className={`sidebar-sublink ${activeSection === "monthly-consumption" ? "active" : ""}`}
-                  title="Monthly Consumption"
-                  type="button"
-                  onClick={() => navigateToSection("monthly-consumption")}
-                >
-                  <span className="sidebar-submenu-icon">M</span>
-                  <span className="sidebar-sublink-label">
-                    Monthly Consumption
-                  </span>
-                </button>
-                <button
-                  className={`sidebar-sublink ${activeSection === "inventory" ? "active" : ""}`}
-                  title="Inventory"
-                  type="button"
-                  onClick={() => navigateToSection("inventory")}
-                >
-                  <span className="sidebar-submenu-icon">I</span>
-                  <span className="sidebar-sublink-label">Inventory</span>
-                </button>
-                <button
-                  className={`sidebar-sublink ${activeSection === "rpci-regular" ? "active" : ""}`}
-                  title="RPCI Regular"
-                  type="button"
-                  onClick={() => navigateToSection("rpci-regular")}
-                >
-                  <span className="sidebar-submenu-icon">R</span>
-                  <span className="sidebar-sublink-label">RPCI Regular</span>
-                </button>
-                <button
-                  className={`sidebar-sublink ${activeSection === "rpci-donation" ? "active" : ""}`}
-                  title="RPCI Donation"
-                  type="button"
-                  onClick={() => navigateToSection("rpci-donation")}
-                >
-                  <span className="sidebar-submenu-icon">R</span>
-                  <span className="sidebar-sublink-label">RPCI Donation</span>
-                </button>
-              </div>
-            )}
-          </div>
-          <div className={`sidebar-group ${settingsMenuOpen ? "is-open" : ""}`}>
-            <button
-              className="sidebar-link sidebar-parent"
-              type="button"
-              title="Settings"
-              aria-label="Toggle Settings submenu"
-              aria-expanded={settingsMenuOpen}
-              onClick={() => setSettingsMenuOpen((open) => !open)}
-            >
-              <SidebarIcon name="options" />
-              <span className="sidebar-label">Settings</span>
-              <svg
-                className="sidebar-chevron"
-                viewBox="0 0 20 20"
-                aria-hidden="true"
-              >
-                <path d="m5.5 7.5 4.5 4.5 4.5-4.5" />
-              </svg>
-            </button>
-            {settingsMenuOpen && (
-              <div className="sidebar-submenu">
-                <button
-                  className={`sidebar-sublink ${activeSection === "account-settings" ? "active" : ""}`}
-                  title="Account Settings"
-                  type="button"
-                  onClick={() => navigateToSection("account-settings")}
-                >
-                  <span className="sidebar-submenu-icon">A</span>
-                  <span className="sidebar-sublink-label">Account Settings</span>
-                </button>
-                {isAdminUser && (
-                  <>
-                    <button
-                      className={`sidebar-sublink ${activeSection === "user-management" ? "active" : ""}`}
-                      title="Team Access"
-                      type="button"
-                      onClick={() => navigateToSection("user-management")}
-                    >
-                      <span className="sidebar-submenu-icon">T</span>
-                      <span className="sidebar-sublink-label">User Management</span>
-                    </button>
-                    <button
-                      className={`sidebar-sublink ${activeSection === "regular-options" ? "active" : ""}`}
-                      title="Dropdown Settings"
-                      type="button"
-                      onClick={() => navigateToSection("regular-options")}
-                    >
-                      <span className="sidebar-submenu-icon">D</span>
-                      <span className="sidebar-sublink-label">
-                        Dropdown Settings
-                      </span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-user-mark">
@@ -1312,6 +1267,61 @@ export default function AdminDashboard({
                       No stock movements recorded in {stockMonthLabel}.
                     </p>
                   )}
+                </div>
+              </section>
+
+              <section className="dashboard-card yearly-movement-card" id="yearly-movements">
+                <div className="card-heading">
+                  <div>
+                    <h2>Yearly Units Moved</h2>
+                    <p>Annual Stock In and Stock Out totals · 2026–{yearlyMovementEndYear}</p>
+                  </div>
+                </div>
+                <div className="yearly-movement-totals">
+                  <span className="yearly-movement-total">
+                    <i /> Units Moved Total <strong>{yearlyUnitsMovedTotal.toLocaleString("en-US")}</strong>
+                  </span>
+                </div>
+                <svg
+                  className="yearly-movement-chart"
+                  viewBox="0 0 760 270"
+                  role="img"
+                  aria-label={`Annual Stock In and Stock Out totals from 2026 to ${yearlyMovementEndYear}`}
+                >
+                  {[0, 1, 2, 3, 4, 5].map((tick) => {
+                    const y = 18 + tick * 40;
+                    const value = (yearlyMovementScale * (5 - tick)) / 5;
+                    return (
+                      <g key={tick}>
+                        <line x1="58" x2="748" y1={y} y2={y} stroke="#e4e9e7" strokeWidth="1" />
+                        <text x="48" y={y + 4} textAnchor="end" fill="#738078" fontSize="12">
+                          {Math.round(value).toLocaleString("en-US")}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <polyline
+                    points={yearlyMovementChartData.map((row, index) => `${yearlyMovementX(index)},${yearlyMovementY(row.unitsMoved)}`).join(" ")}
+                    fill="none"
+                    stroke="#198450"
+                    strokeWidth="3"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                  {yearlyMovementChartData.map((row, index) => {
+                    const x = yearlyMovementX(index);
+                    const y = yearlyMovementY(row.unitsMoved);
+                    return (
+                      <g key={row.year}>
+                        <title>{`${row.year}: ${row.unitsMoved.toLocaleString("en-US")} units moved total`}</title>
+                        <circle cx={x} cy={y} r="4" fill="#198450" />
+                        <text x={x} y="247" textAnchor="middle" fill="#738078" fontSize="11">{row.year}</text>
+                      </g>
+                    );
+                  })}
+                </svg>
+                <div className="yearly-movement-legend">
+                  <span className="yearly-movement-total"><i />Units Moved Total</span>
                 </div>
               </section>
 

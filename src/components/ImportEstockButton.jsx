@@ -6,6 +6,17 @@ import "./ImportEstockButton.css";
 
 const SECTION_LABELS = { regular: "Regular", donation: "Donation", mhmap: "MHMAP" };
 
+function workbookCoverage(workbook) {
+  return Object.values(workbook.sections).reduce((coverage, items) => {
+    for (const item of items) {
+      coverage.lots += (item.lots || []).length;
+      coverage.deliveries += (item.deliveries || []).length;
+      coverage.dailyCells += Object.keys(item.daily || {}).length;
+    }
+    return coverage;
+  }, { lots: 0, deliveries: 0, dailyCells: 0 });
+}
+
 export default function ImportEstockButton({ csrfToken = "", disabled = false, onStockMonthChange }) {
   const inputRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -156,6 +167,10 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
                   <div className="estock-import-list">
                     {workbooks.map((book) => (
                       <article key={`${book.period}-${book.sourceName}`}>
+                        {(() => {
+                          const coverage = workbookCoverage(book);
+                          return (
+                            <>
                         <strong>{book.period}</strong>
                         <span>{book.sourceName}</span>
                         <small>
@@ -163,17 +178,22 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
                           {book.monthlyConsumptionSheet && ` · Monthly Consumption: ${Object.entries(book.monthlyConsumption).map(([section, items]) => `${SECTION_LABELS[section]} ${items.length}`).join(", ")}`}
                           {book.reportSheets.length ? ` · reports: ${book.reportSheets.join(", ")}` : ""}
                         </small>
-                        {(book.invalidExpiryCount > 0 || book.invalidLotCount > 0) && (
+                        <small>Fields read: {coverage.lots} lot/expiry rows, {coverage.deliveries} deliveries, {coverage.dailyCells} daily consumption cells.</small>
+                        {(book.invalidExpiryCount > 0 || book.invalidLotCount > 0 || book.deliveryDateFallbackCount > 0) && (
                           <small className="estock-import-warning">
                             {book.invalidExpiryCount > 0 && `${book.invalidExpiryCount} invalid expiry date(s) will be left blank. `}
                             {book.invalidLotCount > 0 && `${book.invalidLotCount} lot number(s) longer than 100 characters will be left blank. `}
-                            The items will still import; edit or remove lot and expiry details afterward.
+                            {book.deliveryDateFallbackCount > 0 && `${book.deliveryDateFallbackCount} delivery quantity line(s) had no paired date; the nearest valid date is used, or the first day of ${book.period} if no date is available. `}
+                            The items will still import; review these dates after import.
                           </small>
                         )}
+                            </>
+                          );
+                        })()}
                       </article>
                     ))}
                   </div>
-                  <p className="estock-import-note">This imports REGULAR, DONATION, and MHMAP stock balances and movements. If a MONTHLY CONSUMPTION sheet is present, its January–December values are imported too. Inventory and RPCI use live inventory records.</p>
+                  <p className="estock-import-note">This imports REGULAR, DONATION, and MHMAP lot and expiry rows, beginning balances, deliveries, and daily consumption cells. Ending Balance, Monthly Consumption, and Weekly Consumption are recalculated from those imported values. If a MONTHLY CONSUMPTION sheet is present, its January–December values are imported too.</p>
                   <label className="estock-import-replace">
                     <input type="checkbox" checked={replaceExisting} onChange={(event) => setReplaceExisting(event.target.checked)} disabled={busy} />
                     Replace existing months and annual consumption summaries when the database already has records
