@@ -1,11 +1,14 @@
 import { useRef, useState } from "react";
 import MonthYearPicker from "./MonthYearPicker.jsx";
 import formatDateMDY from "../utils/formatDateMDY.js";
+import { requestJson } from "../services/api.js";
+import { announceInventoryDataChanged } from "../utils/inventorySync.js";
 
 const currentCalendarYear = new Date().getFullYear();
 
 export default function MonthlyStockCard({
   rows,
+  allRows = rows,
   periodLabels,
   stockMonth,
   regular = false,
@@ -13,13 +16,74 @@ export default function MonthlyStockCard({
   onItemClick,
   onStockMonthChange,
   onDailyConsumptionChange,
+  section,
+  csrfToken = "",
 }) {
+  const [selectedItemIds, setSelectedItemIds] = useState(() => new Set());
+  const [deletingSelected, setDeletingSelected] = useState(false);
+  const [selectionMessage, setSelectionMessage] = useState("");
   const [year, month] = (stockMonth || "2026-11").split("-").map(Number);
   const days = Array.from(
     { length: new Date(year, month, 0).getDate() },
     (_, index) => index + 1,
   );
   const columnCount = (regular ? 7 : 2) + 5 + days.length + 2 + periodLabels.length;
+  const selectableRows = rows.filter((item) => Number(item.itemId) > 0);
+  const selectedRows = allRows.filter((item) => Number(item.itemId) > 0 && selectedItemIds.has(Number(item.itemId)));
+  const allVisibleSelected = selectableRows.length > 0 && selectableRows.every((item) => selectedItemIds.has(Number(item.itemId)));
+  function setVisibleSelection(selected) {
+    const visibleIds = selectableRows.map((item) => Number(item.itemId));
+    setSelectedItemIds((current) => {
+      const next = new Set(current);
+      visibleIds.forEach((id) => selected ? next.add(id) : next.delete(id));
+      return next;
+    });
+    setSelectionMessage("");
+  }
+
+  function toggleItemSelection(item) {
+    const id = Number(item.itemId);
+    if (!id) return;
+    setSelectedItemIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setSelectionMessage("");
+  }
+
+  async function deleteSelectedItems() {
+    if (!section || !selectedRows.length || deletingSelected) return;
+    const label = section === "mhmap" ? "MHMAP" : section === "donation" ? "Donation" : "Regular";
+    const confirmed = window.confirm(
+      `Permanently delete ${selectedRows.length} selected ${label} item(s), including their lots, balances, stock movements, and monthly-consumption rows? This cannot be undone.`,
+    );
+    if (!confirmed) return;
+
+    setDeletingSelected(true);
+    setSelectionMessage("");
+    let deleted = 0;
+    try {
+      for (const item of selectedRows) {
+        await requestJson("/api/inventory/delete.php", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({ section, itemId: item.itemId }),
+        });
+        deleted += 1;
+      }
+      setSelectedItemIds(new Set());
+      setSelectionMessage(`${deleted} item(s) and their related database records were deleted.`);
+      announceInventoryDataChanged();
+    } catch (error) {
+      if (deleted) announceInventoryDataChanged();
+      setSelectionMessage(`${deleted} item(s) deleted. ${error instanceof Error ? error.message : "Could not delete the remaining items."}`);
+    } finally {
+      setDeletingSelected(false);
+    }
+  }
+
   return (
     <div
       className="ledger-scroll"
@@ -27,14 +91,34 @@ export default function MonthlyStockCard({
       aria-label={`${regular ? "Regular" : "Donation"} inventory monthly stock card, scroll horizontally to view all columns`}
       tabIndex="0"
     >
+      {section && (
+        <div className="ledger-selection-toolbar">
+          <div>
+            <button type="button" onClick={() => setVisibleSelection(true)} disabled={!selectableRows.length || deletingSelected}>Select all</button>
+            <button type="button" onClick={() => { setSelectedItemIds(new Set()); setSelectionMessage(""); }} disabled={!selectedItemIds.size || deletingSelected}>Deselect all</button>
+            <button type="button" className="ledger-delete-selected" onClick={deleteSelectedItems} disabled={!selectedRows.length || deletingSelected}>
+              {deletingSelected ? "Deleting…" : `Delete selected${selectedRows.length ? ` (${selectedRows.length})` : ""}`}
+            </button>
+          </div>
+          {selectionMessage && <span role="status">{selectionMessage}</span>}
+        </div>
+      )}
       <table
         className={`ledger-table ${regular ? "regular-grid-table" : "donation-grid-table"}`}
       >
         <thead>
           <tr>
-            <th rowSpan="2" className="ledger-num sticky-num">
-              #
-            </th>
+            {section && (
+              <th rowSpan="2" className="ledger-select sticky-select">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={(event) => setVisibleSelection(event.target.checked)}
+                  disabled={!selectableRows.length || deletingSelected}
+                  aria-label="Select or deselect all visible items"
+                />
+              </th>
+            )}
             <th rowSpan="2" className="ledger-item sticky-item">
               ITEMS
             </th>
@@ -136,19 +220,31 @@ export default function MonthlyStockCard({
           )}
           {rows.map((item) => (
             <tr key={item.no}>
-              <td className="ledger-num sticky-num">{item.no}</td>
+              {section && (
+                <td className="ledger-select sticky-select">
+                  <input
+                    type="checkbox"
+                    checked={selectedItemIds.has(Number(item.itemId))}
+                    onChange={() => toggleItemSelection(item)}
+                    disabled={!Number(item.itemId) || deletingSelected}
+                    aria-label={`Select ${item.name}`}
+                  />
+                </td>
+              )}
               <td className="ledger-item sticky-item">
-                {onItemClick ? (
-                  <button
-                    className="ledger-item-edit-trigger"
-                    type="button"
-                    onClick={() => onItemClick(item)}
-                  >
-                    {item.name}
-                  </button>
-                ) : (
-                  item.name
-                )}
+                <span className="ledger-item-selection">
+                  {onItemClick ? (
+                    <button
+                      className="ledger-item-edit-trigger"
+                      type="button"
+                      onClick={() => onItemClick(item)}
+                    >
+                      {item.name}
+                    </button>
+                  ) : (
+                    item.name
+                  )}
+                </span>
               </td>
               {regular && (
                 <>

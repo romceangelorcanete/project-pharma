@@ -24,7 +24,7 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
       const parsed = await parseEstockWorkbooks(Array.from(fileList || []));
       setWorkbooks(parsed);
     } catch (parseError) {
-      setError(parseError instanceof Error ? parseError.message : "Hindi mabasa ang Excel file.");
+      setError(parseError instanceof Error ? parseError.message : "Could not read the Excel file.");
     }
   }
 
@@ -38,7 +38,7 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
     const importedPeriods = [];
     try {
       for (const workbook of workbooks) {
-        setProgress(`Sinusuri ang ${workbook.period}…`);
+        setProgress(`Checking ${workbook.period}…`);
         const check = await requestJson("/api/inventory/import-excel.php", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
@@ -48,14 +48,14 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
         if (check.hasExistingConsumption) existingConsumptionYears.add(workbook.period.slice(0, 4));
       }
       if ((existingPeriods.length || existingConsumptionYears.size) && !replaceExisting) {
-        const months = existingPeriods.length ? `May stock records na sa ${existingPeriods.join(", ")}. ` : "";
-        const years = existingConsumptionYears.size ? `May monthly-consumption summary na sa ${[...existingConsumptionYears].join(", ")}. ` : "";
-        setError(`${months}${years}I-check ang Replace existing months kung papalitan ng Excel data ang mga iyon.`);
+        const months = existingPeriods.length ? `Stock records already exist for ${existingPeriods.join(", ")}. ` : "";
+        const years = existingConsumptionYears.size ? `Monthly consumption summaries already exist for ${[...existingConsumptionYears].join(", ")}. ` : "";
+        setError(`${months}${years}Check “Replace existing months” to replace them with the Excel data.`);
         setProgress("");
         return;
       }
       if ((existingPeriods.length || existingConsumptionYears.size) && !window.confirm(
-        `Papaltan ng Excel files ang stock movements/beginning balances para sa ${existingPeriods.join(", ") || "walang existing ledger month"} at ang 12-month consumption summary para sa ${[...existingConsumptionYears].join(", ") || "walang existing summary year"}. Magpapatuloy ba?`,
+        `The selected Excel files will replace stock movements and beginning balances for ${existingPeriods.join(", ") || "no existing ledger months"}, and 12-month consumption summaries for ${[...existingConsumptionYears].join(", ") || "no existing summary years"}. Continue?`,
       )) {
         setProgress("");
         return;
@@ -67,7 +67,7 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
       let unmatchedConsumptionRows = 0;
       for (let index = 0; index < workbooks.length; index += 1) {
         const workbook = workbooks[index];
-        setProgress(`Ini-import ang ${workbook.period} (${index + 1}/${workbooks.length})…`);
+        setProgress(`Importing ${workbook.period} (${index + 1}/${workbooks.length})…`);
         const response = await requestJson("/api/inventory/import-excel.php", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
@@ -89,17 +89,17 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
       announceInventoryDataChanged();
       const latestPeriod = importedPeriods.at(-1);
       if (latestPeriod) onStockMonthChange?.(latestPeriod);
-      const unmatchedNote = unmatchedConsumptionRows ? ` ${unmatchedConsumptionRows} summary items ang walang katugmang inventory item kaya hindi na-import.` : "";
-      setResult(`Tapos na: ${importedPeriods.length} buwan, ${importedItems.toLocaleString()} items, ${importedMovements.toLocaleString()} stock movements, at ${importedConsumptionRows.toLocaleString()} monthly-consumption values.${unmatchedNote}`);
+      const unmatchedNote = unmatchedConsumptionRows ? ` ${unmatchedConsumptionRows} summary items did not match an inventory item and were not imported.` : "";
+      setResult(`Complete: ${importedPeriods.length} month(s), ${importedItems.toLocaleString()} items, ${importedMovements.toLocaleString()} stock movements, and ${importedConsumptionRows.toLocaleString()} monthly consumption values imported.${unmatchedNote}`);
       setProgress("");
     } catch (importError) {
       if (importedPeriods.length) {
         announceInventoryDataChanged();
         onStockMonthChange?.(importedPeriods.at(-1));
       }
-      const message = importError instanceof Error ? importError.message : "Hindi natapos ang Excel import.";
+      const message = importError instanceof Error ? importError.message : "The Excel import did not complete.";
       const completed = importedPeriods.length
-        ? ` Na-import na ang ${importedPeriods.join(", ")}; puwede mong ulitin ang natitirang files.`
+        ? ` Imported ${importedPeriods.join(", ")}; you can select the remaining files and try again.`
         : "";
       setError(`${message}${completed}`);
       setProgress("");
@@ -130,7 +130,7 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
               <div>
                 <span>E-STOCK / DATABASE IMPORT</span>
                 <h2 id="estock-import-title">Import Excel workbooks</h2>
-                <p>Pumili ng isa o maraming buwan. Aayusin sila ayon sa taon at buwan.</p>
+                <p>Select one or more monthly workbooks. They will be sorted by year and month.</p>
               </div>
               <button type="button" className="estock-import-close" onClick={() => !busy && setOpen(false)} disabled={busy} aria-label="Close">×</button>
             </header>
@@ -163,10 +163,17 @@ export default function ImportEstockButton({ csrfToken = "", disabled = false, o
                           {book.monthlyConsumptionSheet && ` · Monthly Consumption: ${Object.entries(book.monthlyConsumption).map(([section, items]) => `${SECTION_LABELS[section]} ${items.length}`).join(", ")}`}
                           {book.reportSheets.length ? ` · reports: ${book.reportSheets.join(", ")}` : ""}
                         </small>
+                        {(book.invalidExpiryCount > 0 || book.invalidLotCount > 0) && (
+                          <small className="estock-import-warning">
+                            {book.invalidExpiryCount > 0 && `${book.invalidExpiryCount} invalid expiry date(s) will be left blank. `}
+                            {book.invalidLotCount > 0 && `${book.invalidLotCount} lot number(s) longer than 100 characters will be left blank. `}
+                            The items will still import; edit or remove lot and expiry details afterward.
+                          </small>
+                        )}
                       </article>
                     ))}
                   </div>
-                  <p className="estock-import-note">Ini-import ang REGULAR, DONATION, at MHMAP para sa stock balances at movements. Kung may MONTHLY CONSUMPTION sheet, ini-import din nito ang January–December values. Ang Inventory at RPCI ay mula sa live inventory records.</p>
+                  <p className="estock-import-note">This imports REGULAR, DONATION, and MHMAP stock balances and movements. If a MONTHLY CONSUMPTION sheet is present, its January–December values are imported too. Inventory and RPCI use live inventory records.</p>
                   <label className="estock-import-replace">
                     <input type="checkbox" checked={replaceExisting} onChange={(event) => setReplaceExisting(event.target.checked)} disabled={busy} />
                     Replace existing months and annual consumption summaries when the database already has records

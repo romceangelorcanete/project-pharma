@@ -29,28 +29,64 @@ function splitLines(value) {
   return String(value).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 }
 
+function splitDateValues(value) {
+  if (value == null || value === "") return [];
+  if (value instanceof Date || typeof value === "number") return [value];
+  return splitLines(value);
+}
+
+function isValidDateParts(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)
+    || year < 1000 || year > 9999 || month < 1 || month > 12 || day < 1) return false;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return day <= lastDay;
+}
+
 function dateToIso(value, expiry = false) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+    const year = value.getFullYear();
+    const month = value.getMonth() + 1;
+    const day = value.getDate();
+    return isValidDateParts(year, month, day)
+      ? `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+      : "";
   }
   if (typeof value === "number" && Number.isFinite(value)) {
-    const parts = XLSX.SSF.parse_date_code(value);
-    if (parts) return `${parts.y}-${String(parts.m).padStart(2, "0")}-${String(parts.d).padStart(2, "0")}`;
+    const excelDate = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000);
+    const year = excelDate.getUTCFullYear();
+    const month = excelDate.getUTCMonth() + 1;
+    const day = excelDate.getUTCDate();
+    if (isValidDateParts(year, month, day)) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
   }
   const text = String(value ?? "").trim();
   if (!text) return "";
   let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (match) return `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
+  if (match) {
+    const [, yearText, monthText, dayText] = match;
+    const year = Number(yearText);
+    const month = Number(monthText);
+    const day = Number(dayText);
+    return isValidDateParts(year, month, day)
+      ? `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+      : "";
+  }
   match = text.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
   if (match) {
     const year = Number(match[3]) < 100 ? 2000 + Number(match[3]) : Number(match[3]);
-    return `${year}-${match[1].padStart(2, "0")}-${match[2].padStart(2, "0")}`;
+    const month = Number(match[1]);
+    const day = Number(match[2]);
+    return isValidDateParts(year, month, day)
+      ? `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+      : "";
   }
   match = text.match(/^(\d{1,2})[/.-](\d{4})$/);
   if (match && expiry) {
     const year = Number(match[2]);
     const month = Number(match[1]);
-    const lastDay = new Date(year, month, 0).getDate();
+    if (!isValidDateParts(year, month, 1)) return "";
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
     return `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
   }
   return "";
@@ -105,21 +141,30 @@ function parseSectionSheet(sheet, section, workbookPeriod) {
   for (const row of matrix.slice(headerRowIndex + 2)) {
     const name = String(row[itemColumn] ?? "").trim();
     if (!name || /^NO RECORDS?$/i.test(name)) continue;
-    const lots = splitLines(row[lotColumn]).map((lotNumber, index) => ({
+    // Some E-STOCK sheets repeat the day-number header in the printable area
+    // at the bottom. It has numeric values across the row and no item text.
+    if (/^\d+$/.test(name) && !String(row[0] ?? "").trim()
+      && row.filter((cell) => cell != null && String(cell).trim() !== "")
+        .every((cell) => /^\d+(?:\.\d+)?$/.test(String(cell).trim()))) continue;
+    const expiryOnly = splitDateValues(row[expiryColumn]);
+    const invalidExpiryCount = expiryOnly.filter((expiry) => expiry !== "" && !dateToIso(expiry, true)).length;
+    const rawLotLines = splitLines(row[lotColumn]);
+    const invalidLotCount = rawLotLines.filter((lotNumber) => [...lotNumber].length > 100).length;
+    const lotLines = rawLotLines.map((lotNumber) => [...lotNumber].length > 100 ? "" : lotNumber);
+    const lots = lotLines.map((lotNumber, index) => ({
       lotNumber,
-      expiryDate: dateToIso(splitLines(row[expiryColumn])[index], true),
+      expiryDate: dateToIso(expiryOnly[index], true),
     }));
-    const expiryOnly = splitLines(row[expiryColumn]);
     while (lots.length < expiryOnly.length) lots.push({ lotNumber: "", expiryDate: dateToIso(expiryOnly[lots.length], true) });
     if (!lots.length) lots.push({ lotNumber: "", expiryDate: "" });
 
-    const dateLines = splitLines(row[deliveryDateColumn]);
+    const dateLines = splitDateValues(row[deliveryDateColumn]);
     const quantityLines = splitLines(row[deliveryQtyColumn]);
       const deliveries = dateLines.map((dateLine, index) => {
       const parsedDate = dateToIso(dateLine);
       const parsedQty = deliveryQuantity(quantityLines[index]);
       return { date: parsedDate, qty: parsedQty.qty, vendor: parsedQty.vendor, lotIndex: 0 };
-    }).filter((delivery) => delivery.date?.slice(0, 7) === period && delivery.qty > 0);
+    }).filter((delivery) => delivery.date && delivery.qty > 0);
     const daily = {};
     for (const { day, column } of dayColumns) {
       const qty = amount(row[column]);
@@ -136,11 +181,18 @@ function parseSectionSheet(sheet, section, workbookPeriod) {
       otherCategory: String(row[otherCategoryColumn] ?? "").trim(),
       beginningBalance: amount(row[beginningColumn]),
       lots,
+      invalidExpiryCount,
+      invalidLotCount,
       deliveries,
       daily,
     });
   }
-  return { period, items };
+  return {
+    period,
+    items,
+    invalidExpiryCount: items.reduce((total, item) => total + item.invalidExpiryCount, 0),
+    invalidLotCount: items.reduce((total, item) => total + item.invalidLotCount, 0),
+  };
 }
 
 function monthColumnName(value) {
@@ -210,6 +262,8 @@ export async function parseEstockWorkbooks(files) {
     let monthlyConsumption = {};
     let monthlyConsumptionSheet = null;
     let workbookPeriod = filePeriod;
+    let invalidExpiryCount = 0;
+    let invalidLotCount = 0;
     for (const sheetName of workbook.SheetNames) {
       const normalizedName = sheetName.trim().toUpperCase().replace(/\s+/g, " ");
       const section = SECTION_SHEETS[normalizedName];
@@ -219,6 +273,8 @@ export async function parseEstockWorkbooks(files) {
         workbookPeriod ||= result.period;
         if (result.period !== workbookPeriod) throw new Error(`${file.name}: magkaiba ang buwan/taon ng inventory sheets.`);
         sections[section] = result.items;
+        invalidExpiryCount += result.invalidExpiryCount;
+        invalidLotCount += result.invalidLotCount;
       } else if (normalizedName === CONSUMPTION_SHEET) {
         monthlyConsumptionSheet = sheetName;
       }
@@ -254,6 +310,8 @@ export async function parseEstockWorkbooks(files) {
       monthlyConsumption,
       reportSheets,
       sections,
+      invalidExpiryCount,
+      invalidLotCount,
       itemCount: Object.values(sections).reduce((total, items) => total + items.length, 0),
     });
   }

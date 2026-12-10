@@ -796,8 +796,11 @@ export default function MhmapInventory({
         ) : (
           <MonthlyStockCard
             rows={visibleRows}
+            allRows={rows}
             periodLabels={weeklyRanges}
             stockMonth={stockMonth}
+            section={sectionId}
+            csrfToken={csrfToken}
             monthLabel={monthLabel}
             onItemClick={beginEditItem}
             onStockMonthChange={onStockMonthChange}

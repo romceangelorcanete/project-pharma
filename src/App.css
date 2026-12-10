@@ -553,6 +553,16 @@
 .ledger-hint { display: none; padding: 8px 22px; border-top: 1px solid #eef1ee; color: #849188; font-size: 10px; }
 .ledger-hint span { margin-right: 5px; color: #4f8965; font-size: 13px; }
 .ledger-scroll { max-height: none; overflow-x: auto; overflow-y: hidden; border-top: 1px solid #dce5df; overscroll-behavior-x: contain; scrollbar-color: #afc2b4 #f3f6f3; scrollbar-width: auto; touch-action: pan-x pan-y; }
+.ledger-selection-toolbar { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 100%; padding: 9px 12px; border-bottom: 1px solid #dce5df; background: #fbfdfb; color: #607368; font-size: 11px; }
+.ledger-selection-toolbar > div { display: flex; align-items: center; gap: 7px; }
+.ledger-selection-toolbar button { min-height: 30px; padding: 5px 10px; border: 1px solid #d1dfd6; border-radius: 6px; background: #fff; color: #246344; font: inherit; font-weight: 650; cursor: pointer; }
+.ledger-selection-toolbar button:disabled { opacity: .5; cursor: not-allowed; }
+.ledger-selection-toolbar .ledger-delete-selected { border-color: #f0cccc; color: #a53535; }
+.ledger-selection-toolbar > span { max-width: 50%; line-height: 1.4; text-align: right; }
+.ledger-table th.ledger-select, .ledger-table td.ledger-select { width: 34px; min-width: 34px; padding: 0; }
+.ledger-table .ledger-select input[type="checkbox"] { width: 14px; height: 14px; margin: 0; vertical-align: middle; accent-color: #176345; cursor: pointer; }
+.ledger-table .sticky-select { position: sticky; left: 0; z-index: 2; }
+.ledger-table thead .sticky-select { z-index: 6; background: #dceaf4; }
 .ledger-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; color: #425349; font-size: 11px; text-align: center; }
 .ledger-table th, .ledger-table td { height: 43px; padding: 7px 9px; border-right: 1px solid #d5dfd9; border-bottom: 1px solid #d5dfd9; background: #fff; vertical-align: middle; }
 .ledger-table th { position: sticky; top: 0; z-index: 3; height: 54px; background: #dceaf4; color: #31475a; font-size: 10px; font-weight: 800; line-height: 1.25; }
@@ -565,7 +575,7 @@
 .ledger-table td.ledger-item { color: #355b43; font-weight: 650; }
 .ledger-table .sticky-num, .ledger-table .sticky-item { position: sticky; z-index: 2; }
 .ledger-table .sticky-num { left: 0; }
-.ledger-table .sticky-item { left: 48px; box-shadow: 2px 0 4px rgba(35, 57, 43, .08); }
+.ledger-table .sticky-item { left: 34px; box-shadow: 2px 0 4px rgba(35, 57, 43, .08); }
 .ledger-table thead .sticky-num, .ledger-table thead .sticky-item { z-index: 5; background: #dceaf4; }
 .ledger-table thead tr:nth-child(2) .sticky-num, .ledger-table thead tr:nth-child(2) .sticky-item { top: 54px; }
 .ledger-table .ledger-unit { width: 90px; min-width: 90px; }

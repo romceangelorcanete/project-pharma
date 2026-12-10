@@ -931,9 +931,12 @@ export default function RegularInventory({
         ) : (
           <MonthlyStockCard
             rows={visibleRows}
+            allRows={rows}
             periodLabels={weeklyRanges}
             stockMonth={stockMonth}
             regular
+            section="regular"
+            csrfToken={csrfToken}
             monthLabel={monthLabel}
             onItemClick={beginEditItem}
             onStockMonthChange={onStockMonthChange}

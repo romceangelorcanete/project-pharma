@@ -189,6 +189,12 @@ try {
            (lot_id, movement_type, movement_date, quantity, counterparty, reference, remarks, recorded_by)
          VALUES (:lot_id, :movement_type, :movement_date, :quantity, :counterparty, :reference, :remarks, :recorded_by)'
     );
+    $findImportedReceipt = $connection->prepare(
+        'SELECT COUNT(*) FROM stock_movements
+         WHERE lot_id = :lot_id AND movement_type = \'in\' AND movement_date = :movement_date
+           AND quantity = :quantity AND counterparty <=> :counterparty
+           AND reference = \'E-STOCK Excel import\' AND voided_at IS NULL'
+    );
     $auditQuery = $connection->prepare(
         'INSERT INTO audit_logs (user_id, action, entity_type, entity_id, before_data, after_data)
          VALUES (:user_id, :action, :entity_type, :entity_id, :before_data, :after_data)'
@@ -377,21 +383,34 @@ try {
 
             $receipts = is_array($row['deliveries'] ?? null) ? $row['deliveries'] : [];
             $movementCountForItem = 0;
+            $crossPeriodReceiptOccurrences = [];
             foreach ($receipts as $receipt) {
                 if (!is_array($receipt)) continue;
                 $date = trim(is_string($receipt['date'] ?? null) ? $receipt['date'] : '');
                 $qty = $receipt['qty'] ?? 0;
                 if (!is_numeric($qty) || !is_finite((float) $qty) || (float) $qty < 0) throw new InvalidArgumentException("May invalid na delivery quantity para sa {$name}.");
                 if ((float) $qty <= 0) continue;
-                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || substr($date, 0, 7) !== $period
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
                     || !checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4))) {
-                    throw new InvalidArgumentException("May delivery date sa labas o mali ang format ng buwan {$period}: {$name}.");
+                    throw new InvalidArgumentException("May invalid na delivery date para sa {$name}.");
                 }
                 $vendor = trim(is_string($receipt['vendor'] ?? null) ? $receipt['vendor'] : '');
                 if (mb_strlen($vendor) > 150) $vendor = mb_substr($vendor, 0, 150);
                 $lotIndex = max(0, min((int) ($receipt['lotIndex'] ?? 0), count($lotIds) - 1));
+                $lotId = $lotIds[$lotIndex];
+                if (substr($date, 0, 7) !== $period) {
+                    $receiptKey = json_encode([$lotId, $date, (float) $qty, $vendor], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    $crossPeriodReceiptOccurrences[$receiptKey] = ($crossPeriodReceiptOccurrences[$receiptKey] ?? 0) + 1;
+                    $findImportedReceipt->execute([
+                        'lot_id' => $lotId,
+                        'movement_date' => $date,
+                        'quantity' => (float) $qty,
+                        'counterparty' => $vendor === '' ? null : $vendor,
+                    ]);
+                    if ((int) $findImportedReceipt->fetchColumn() >= $crossPeriodReceiptOccurrences[$receiptKey]) continue;
+                }
                 $insertMovement->execute([
-                    'lot_id' => $lotIds[$lotIndex], 'movement_type' => 'in', 'movement_date' => $date,
+                    'lot_id' => $lotId, 'movement_type' => 'in', 'movement_date' => $date,
                     'quantity' => (float) $qty, 'counterparty' => $vendor ?: null,
                     'reference' => 'E-STOCK Excel import', 'remarks' => $sourceName,
                     'recorded_by' => $user['id'],

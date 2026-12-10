@@ -15,6 +15,7 @@
 .estock-import-list article strong { grid-row: span 2; color: #176345; }
 .estock-import-list article span { overflow-wrap: anywhere; }
 .estock-import-list article small { color: #7c8a81; font-size: 9px; }
+.estock-import-list article .estock-import-warning { grid-column: 2; color: #9a5a13; }
 .estock-import-note { margin: 0; padding: 10px; border-radius: 6px; background: #f2f7f3; color: #65766c; font-size: 10px; line-height: 1.5; }
 .estock-import-replace { display: flex; align-items: flex-start; gap: 8px; color: #8c4c19; font-size: 10px; line-height: 1.5; }
 .estock-import-replace input { margin: 1px 0 0; }
